@@ -70,3 +70,10 @@ Not done in Phase 1
 - Pre-model check (`neverToModel`): an item with what looks like a Social Security number or card number is never sent to a model; health wording likewise once an item is filed under an entity with the health rule. Known limit: a captured item is not filed under an entity until triage, so health wording in a freshly captured item is seen by the triage model once.
 - `create_tenant(name, owner_email, entities)` (migration 0008): operator-only. Cross-tenant test, rolled back: a second tenant saw 0 rows of tenant 1 across 14 tables and could not update, insert into, step, or pause tenant 1; tenant 1 saw nothing of tenant 2. Tested at the database policy level, not through a second signed-in browser.
 - One board per sign-in address for now: the app and `agent_ingest` take the member's first tenant.
+
+## 2026-12-11 Microsoft connected; mail read, write and send
+
+- Agency account connected (francis@weahagency.com). Warrants check ran on the real index: 156 lines read, refused as stale (index 2026-11-05, newest PDF Dec 3). On-demand check added in Settings.
+- Owner decision: the board should be able to read, write and send mail, for the agency and for Zion Voc Rehab. Entra app now has Mail.ReadWrite, Mail.ReadWrite.Shared and Files.Read configured, 13 permissions, admin consent granted.
+- Two connections: `microsoft` (agency) and `microsoft-zion`. A Zion connection only accepts a zionvocrehab.com account and the agency one refuses it, so Zion mail cannot go out from the agency address.
+- No sending code exists yet. Earlier decision still stands until changed: the Zion CRM sends and counts billing chases.

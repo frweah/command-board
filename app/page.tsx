@@ -245,11 +245,11 @@ function Board({ email }: { email: string }) {
     try { const j = await authed('/api/google/start'); if (j.ok && j.url) window.location.href = j.url; else setGNote(j.message || 'The connection could not start.'); }
     catch { setGNote('The connection could not start.'); }
   };
-  const connectMs = async () => {
+  const connectMs = async (which: string) => {
     setMsNote('Opening Microsoft…');
     try {
       const { data } = await supabase.auth.getSession();
-      const res = await fetch('/api/ms/start', { method: 'POST', headers: { authorization: 'Bearer ' + (data.session?.access_token || '') } });
+      const res = await fetch('/api/ms/start', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + (data.session?.access_token || '') }, body: JSON.stringify({ which }) });
       const j = await res.json();
       if (j.ok && j.url) window.location.href = j.url; else setMsNote(j.message || 'The connection could not start.');
     } catch { setMsNote('The connection could not start.'); }
@@ -560,14 +560,14 @@ function Board({ email }: { email: string }) {
                     {gNote && <span style={{ fontSize: 14 }} role='status'>{gNote}</span>}
                   </div>); })()}
               </div>
-              <div className='box card'><h2 style={{ fontSize: 15 }}>Microsoft connection</h2>
-                <p className='muted' style={{ fontSize: 14 }}>Read-only: mail, calendar and the warrants folder. The board sends nothing through it.</p>
-                {(() => { const c = d.conns.find((x: any) => x.name === 'microsoft'); return (
-                  <div className='row' style={{ gap: 10 }}>
-                    <span style={{ fontSize: 14 }}>{c ? 'Connected as ' + c.account : 'Not connected yet'}</span>
-                    <button className='btn' onClick={connectMs}>{c ? 'Reconnect' : 'Connect Microsoft'}</button>
-                    {msNote && <span style={{ fontSize: 14 }} role='status'>{msNote}</span>}
-                  </div>); })()}
+              <div className='box card'><h2 style={{ fontSize: 15 }}>Microsoft connections</h2>
+                <p className='muted' style={{ fontSize: 14 }}>Each mailbox account is connected on its own. Mail can be read, drafted and sent; calendar and files are read only. Sending is not switched on yet: the board sends nothing today.</p>
+                {[['microsoft', 'Agency', 'francis@weahagency.com'], ['microsoft-zion', 'Zion Voc Rehab', 'a zionvocrehab.com account']].map(([key, label, who]) => { const c = d.conns.find((x: any) => x.name === key); return (
+                  <div key={key} className='row' style={{ gap: 10, alignItems: 'center', justifyContent: 'space-between' }}>
+                    <span style={{ fontSize: 14 }}><b>{label}:</b> {c ? 'connected as ' + c.account : 'not connected yet. Sign in as ' + who + '.'}</span>
+                    {isOwner && <button className='btn' onClick={() => connectMs(key)}>{c ? 'Reconnect' : 'Connect'}</button>}
+                  </div>); })}
+                {msNote && <span style={{ fontSize: 14 }} role='status'>{msNote}</span>}
               </div>
               <div className='box card'><h2 style={{ fontSize: 15 }}>Warrants check</h2>
                 <p className='muted' style={{ fontSize: 14 }}>Type one or more authorization numbers to see whether the warrant index already shows a payment. This is the same check the agents run before a USOR payment follow-up.</p>
