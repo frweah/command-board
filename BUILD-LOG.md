@@ -132,3 +132,9 @@ Not done in Phase 1
   search on its own schedule (hourly to weekly), two topics per run, every fifteen minutes while the board is
   open. An item is raised in Needs you only when something is new, at most one per topic per day. Zion Voc Rehab
   and Personal Care topics are refused.
+- Fix, 11 Dec: a Grok research step with live search takes over a minute, and the redraft was cut off by the
+  120-second run limit, leaving the item In Progress with nothing retrying it. Run limit raised to 300 seconds,
+  no new step starts after 60 seconds, the board now notices an agent-held item stuck In Progress, and after two
+  failed recoveries the item goes to a person (migration 0013, `agent_note`).
+- Cost note: Grok with search uses far more input tokens than the Azure model. One day of testing came to about
+  $1.56 against the $5 cap.

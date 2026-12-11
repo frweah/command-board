@@ -64,6 +64,7 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
   const todo = (items || []).filter((i: any) => !paused.includes(i.entity)).sort((a: any, b: any) => rank(a) - rank(b));
 
   let calls = 0;
+  const began = Date.now();
   let stopped = '';
   // One JSON answer from the model, retried once if it is not valid JSON. Usage is recorded either way.
   let providerError = '';
@@ -155,7 +156,8 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
   };
 
   for (const it of todo) {
-    if (calls >= budget || stopped) break;
+    // A step with live search can take over a minute, so no new step starts late in the run.
+    if (calls >= budget || stopped || Date.now() - began > 60000) break;
     let result = '';
     try {
       const src = await sourceOf(it);
@@ -211,8 +213,17 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
         result = await draft(it, 'Needs Revision', src);
       } else if (it.status === 'In Progress') {
         // Recovery: an agent took the item and no draft landed.
-        if (!agentNames.includes(it.assigned_executor) || Date.now() - new Date(it.updated_at).getTime() < 120000) continue;
-        result = await draft(it, 'In Progress', src);
+        if (!agentNames.includes(it.assigned_executor) || Date.now() - new Date(it.updated_at).getTime() < 180000) continue;
+        const { count: tries } = await sb.from('agent_audit_log').select('id', { count: 'exact', head: true }).eq('item_id', it.item_id).eq('action', 'recovery');
+        if ((tries || 0) >= 2) {
+          // Two recoveries have already failed: a person decides instead of the agent trying for ever.
+          await step(it, it.assigned_executor, 'In Progress', { status: 'Pending Review' });
+          await step(it, it.reviewer_agent, 'Pending Review', { status: 'Escalated to Founder', review_notes: 'The agent started this three times and did not finish. The last saved draft, if any, is below. Send it back to try again, or handle it yourself.' });
+          result = 'Did not finish after three tries: sent to you.';
+        } else {
+          await sb.rpc('agent_note', { p_item: it.item_id, p_actor: it.assigned_executor, p_action: 'recovery', p_note: 'Picked up again after the last run did not finish.' });
+          result = await draft(it, 'In Progress', src);
+        }
       } else if (it.status === 'Pending Review') {
         if (!agentNames.includes(it.reviewer_agent)) continue;
         const { data: cr } = await sb.from('check_results').select('rule_key,description,passed,detail,severity').eq('item_id', it.item_id).eq('superseded', false);

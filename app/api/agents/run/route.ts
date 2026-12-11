@@ -2,7 +2,7 @@ import { member } from '../../../../lib/member';
 import { runAgents } from '../../../../lib/agents';
 
 export const dynamic = 'force-dynamic';
-export const maxDuration = 120;
+export const maxDuration = 300;
 
 // Runs one pass of the agent chain as the signed-in member. Row-level security and the database guard apply to every write.
 export async function POST(req: Request) {

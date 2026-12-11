@@ -19,7 +19,7 @@ export async function askGrok(system: string, user: string, search = true, maxTo
   let res: Response;
   try {
     res = await fetch('https://api.x.ai/v1/responses', {
-      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key }, signal: AbortSignal.timeout(170000),
       body: JSON.stringify({ model: XAI_MODEL, input: [{ role: 'system', content: system }, { role: 'user', content: user }], max_output_tokens: maxTokens, store: false,
         ...(search ? { tools: [{ type: 'web_search' }, { type: 'x_search' }] } : {}) }),
     });

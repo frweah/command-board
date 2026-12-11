@@ -160,7 +160,7 @@ function Board({ email }: { email: string }) {
 
   // Agents work as soon as something is waiting on them, while the board is open. One pass at a time.
   const running = useRef(false);
-  const waiting = d && !d.settings?.agents_paused ? d.items.filter((i: any) => ['Ingested', 'Queued', 'Pending Review', 'Needs Revision'].includes(i.status) && !(d.settings.paused_entities || []).includes(i.entity) && !(i.status === 'Queued' && d.actors.some((a: any) => a.name === i.assigned_executor && a.kind === 'person'))).length : 0;
+  const waiting = d && !d.settings?.agents_paused ? d.items.filter((i: any) => (['Ingested', 'Queued', 'Pending Review', 'Needs Revision'].includes(i.status) || (i.status === 'In Progress' && d.actors.some((a: any) => a.name === i.assigned_executor && a.kind === 'agent') && Date.now() - new Date(i.updated_at).getTime() > 200000)) && !(d.settings.paused_entities || []).includes(i.entity) && !(i.status === 'Queued' && d.actors.some((a: any) => a.name === i.assigned_executor && a.kind === 'person'))).length : 0;
   useEffect(() => {
     if (!waiting || running.current || agentNote.startsWith('Agents stopped')) return;
     running.current = true;
