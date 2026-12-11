@@ -2,7 +2,9 @@
 // A check that code cannot confirm yet is recorded as failed, with the reason, so a person decides.
 export type Rule = { entity: string; rule_key: string; description: string; severity: 'block' | 'flag' };
 export type Result = { rule_key: string; description: string; passed: boolean; detail: string | null; severity: string; fixable: boolean };
-type Ctx = { entity: string; category: string; external: boolean; channel: string; draft: string };
+import { checkWarrants, type WarrantData } from './warrants';
+
+type Ctx = { entity: string; category: string; external: boolean; channel: string; draft: string; warrants?: WarrantData | null };
 
 const UNCONFIRMED = 'Cannot be confirmed by code yet: ';
 const digits = (s: string) => s.replace(/\D/g, '');
@@ -28,7 +30,7 @@ function run(key: string, c: Ctx): { passed: boolean; detail: string | null; fix
     case 'no_health_detail': { const m = t.match(HEALTH); return m ? { passed: false, detail: 'Health wording found: "' + m[0].slice(0, 40) + '".', fixable: true } : { passed: true, detail: null, fixable: true }; }
     case 'nmls_disclosure': if (!c.external) return null; return /NMLS/i.test(t) ? { passed: true, detail: null, fixable: true } : { passed: false, detail: 'The NMLS and sponsor disclosure line is missing.', fixable: true };
     case 'zion_sender': if (!c.external) return null; return { passed: false, detail: UNCONFIRMED + 'no Zion mailbox is connected for sending.', fixable: false };
-    case 'warrants_check': if (!c.external || !PAYMENT_FOLLOWUP.test(c.category + ' ' + t)) return null; return { passed: false, detail: UNCONFIRMED + 'the warrants folder is not connected. Check it before this goes out.', fixable: false };
+    case 'warrants_check': if (!c.external || !PAYMENT_FOLLOWUP.test(c.category + ' ' + t)) return null; return { ...checkWarrants(t, c.warrants ?? null), fixable: false };
     case 'counselor_copied': if (!c.external) return null; return { passed: false, detail: UNCONFIRMED + 'there is no recipient list until a mailbox is connected.', fixable: false };
     case 'licensed_signoff': if (!c.external) return null; return { passed: false, detail: 'Needs sign-off by the license holder.', fixable: false };
     case 'report_consent': if (!/\b(MVR|CLUE|driver report|claims report)\b/i.test(t)) return null; return { passed: false, detail: UNCONFIRMED + 'report consent is not recorded anywhere the board can read.', fixable: false };

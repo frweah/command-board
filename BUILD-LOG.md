@@ -32,3 +32,10 @@ Not done in Phase 1
 - Captured items keep tier 3, so every one returns to Francis after review. Lowering that is a Phase 4 decision.
 - Known gap: `agent_step` can be called by any signed-in member. Agents hold fewer powers than people, so it grants nothing extra, but the log would name the agent. Restrict it to the server key when one exists.
 - Database test (rolled back): 10 of 10 guard checks passed. Live test: one made-up Zion billing item went capture, triage, draft, review, revision, review, Needs you, with 5 model calls.
+
+## 2026-12-11 Phase 2, part 2
+
+- Home-screen install (manifest and icons).
+- Warrants rule is real code (`lib/warrants.ts`), tested on made-up rows: not connected, no number named, unpaid, paid, part-paid and stale index.
+- Microsoft connection (`lib/graph.ts`, `/api/ms/*`, `/ms-callback`, table `connections`): read-only scopes, refresh token encrypted with a key derived from MS_CLIENT_SECRET. Encryption and state signing tested; the Microsoft round trip is untested until MS_CLIENT_SECRET is in Vercel and `/ms-callback` is a redirect address on the Entra app.
+- Zion feed decisions and the CRM read-only door: see `docs/zion-feed.md`. The watcher itself is not built.

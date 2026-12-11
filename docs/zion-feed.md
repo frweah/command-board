@@ -21,3 +21,25 @@ Looked at 2026-12-11. Schema and function definitions only; no client rows were 
 - In the Zion CRM database: one read-only role that can execute a wrapper returning only `client_id`, `when`, `what`, `kind`, `action_href`, `severity` from `next_steps('owner')`. No table grants.
 - In the Command Board: the watcher calls it on a schedule, writes one work item per row with `payload_ref` = `action_href` and an idempotency key of `kind` + `client_id` + day. The `what` text is checked for names before anything is stored; if it carries a client name the title is the `kind` only.
 - Needs: Francis's yes to the role (a change in the CRM database), its connection string in Vercel, and the signed policy amendment.
+
+## Decisions, 2026-12-11
+
+1. The CRM keeps sending and counting Zion follow-ups. The board prepares and approves the text; it does not send Zion mail. How approved text reaches the CRM is not built.
+2. Payment truth today is `Warrant Index.xlsx` in OneDrive `Office/Zion Healing/_Warrants`, sheet "Line items", keyed by authorization number. `lib/warrants.ts` checks against it and fails when the index is older than the newest PDF in the folder.
+3. Read-only door created in the Zion CRM database: role `command_board_reader` (cannot log in until the owner sets a password), schema `command_board`, function `command_board.zion_next_steps()`. The role can run that function and nothing else. The same SQL belongs in the CRM repository's migrations so the two do not drift:
+
+```sql
+create role command_board_reader nologin noinherit connection limit 3;
+alter role command_board_reader set default_transaction_read_only = on;
+alter role command_board_reader set statement_timeout = '15s';
+create schema if not exists command_board;
+revoke all on schema command_board from public;
+grant usage on schema command_board to command_board_reader;
+create or replace function command_board.zion_next_steps()
+returns table (client_id uuid, "when" timestamptz, kind text, action_href text, severity integer, what text)
+language sql stable security definer set search_path = public, pg_temp as $$
+  select n.client_id, n."when", n.kind, n.action_href, n.severity, n.what from public.next_steps('owner', null, null) n
+$$;
+revoke all on function command_board.zion_next_steps() from public;
+grant execute on function command_board.zion_next_steps() to command_board_reader;
+```

@@ -95,11 +95,12 @@ function Board({ email }: { email: string }) {
   const [mc, setMc] = useState('');
   const [agentNote, setAgentNote] = useState('');
   const [spend, setSpend] = useState('');
+  const [msNote, setMsNote] = useState('');
   const [q, setQ] = useState('');
   const [fActor, setFActor] = useState('All');
 
   const load = useCallback(async () => {
-    const [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings] = await Promise.all([
+    const [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings, conns] = await Promise.all([
       supabase.from('tenants').select('*').limit(1),
       supabase.from('entities').select('*').eq('active', true).order('sort'),
       supabase.from('actors').select('*').eq('active', true).order('name'),
@@ -110,12 +111,13 @@ function Board({ email }: { email: string }) {
       supabase.from('rule_checks').select('*').order('entity'),
       supabase.from('feeds').select('*').order('name'),
       supabase.from('tenant_settings').select('*').limit(1),
+      supabase.from('connections').select('name,account,updated_at'),
     ]);
     const bad = [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings].find((r) => r.error);
     if (bad) { setErr(bad.error!.message); return; }
     setD({
       tenant: tenants.data![0], entities: entities.data, actors: actors.data, statuses: statuses.data,
-      transitions: transitions.data, items: items.data, log: log.data, rules: rules.data, feeds: feeds.data, settings: settings.data![0],
+      transitions: transitions.data, items: items.data, log: log.data, rules: rules.data, feeds: feeds.data, settings: settings.data![0], conns: conns.data || [],
     });
   }, []);
   useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); }, [load]);
@@ -201,6 +203,15 @@ function Board({ email }: { email: string }) {
       const j = await res.json();
       setMc(j.ok ? 'Connected: ' + (j.model || 'model') + ' answered in ' + j.ms + ' ms.' : 'Not connected: ' + j.message);
     } catch { setMc('Not connected: the check could not run.'); }
+  };
+  const connectMs = async () => {
+    setMsNote('Opening Microsoft…');
+    try {
+      const { data } = await supabase.auth.getSession();
+      const res = await fetch('/api/ms/start', { method: 'POST', headers: { authorization: 'Bearer ' + (data.session?.access_token || '') } });
+      const j = await res.json();
+      if (j.ok && j.url) window.location.href = j.url; else setMsNote(j.message || 'The connection could not start.');
+    } catch { setMsNote('The connection could not start.'); }
   };
   const update = (id: string, patch: any) => act(supabase.from('work_items').update(patch).eq('item_id', id));
 
@@ -411,6 +422,15 @@ function Board({ email }: { email: string }) {
               </div>
               <div className='box card'><h2 style={{ fontSize: 15 }}>Rule checks</h2>
                 {d.rules.map((r: any) => <div key={r.id} className='row' style={{ justifyContent: 'space-between', fontSize: 14, gap: 8 }}><span><b>{r.entity}:</b> {r.description}</span><span className='tag'>{r.severity === 'block' ? 'Blocks' : 'Flags'}</span></div>)}
+              </div>
+              <div className='box card'><h2 style={{ fontSize: 15 }}>Microsoft connection</h2>
+                <p className='muted' style={{ fontSize: 14 }}>Read-only: mail, calendar and the warrants folder. The board sends nothing through it.</p>
+                {(() => { const c = d.conns.find((x: any) => x.name === 'microsoft'); return (
+                  <div className='row' style={{ gap: 10 }}>
+                    <span style={{ fontSize: 14 }}>{c ? 'Connected as ' + c.account : 'Not connected yet'}</span>
+                    <button className='btn' onClick={connectMs}>{c ? 'Reconnect' : 'Connect Microsoft'}</button>
+                    {msNote && <span style={{ fontSize: 14 }} role='status'>{msNote}</span>}
+                  </div>); })()}
               </div>
               <div className='box card'><h2 style={{ fontSize: 15 }}>AI model</h2>
                 <p className='muted' style={{ fontSize: 14 }}>Checks that the board can reach the model with the key saved on the server.</p>
