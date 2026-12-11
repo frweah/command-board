@@ -1,0 +1,2 @@
+-- 0010: a test now proves one sending address, not a whole connection, so a shared mailbox is proven before it is used.
+-- tenant_settings.sending_tested holds addresses. dispatch_begin and dispatch_end are replaced to match.

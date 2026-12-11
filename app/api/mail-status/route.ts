@@ -5,7 +5,7 @@ export const dynamic = 'force-dynamic';
 
 // Which mailboxes each connection can open. Reads folder counts only: no message is opened.
 const BOXES: Record<string, string[]> = {
-  microsoft: ['me'],
+  microsoft: ['me', 'contact@axfpro.com', 'info@zionpersonalcareagency.com'],
   'microsoft-zion': ['me', 'office@zionvocrehab.com', 'billing@zionvocrehab.com'],
 };
 

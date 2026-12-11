@@ -92,3 +92,6 @@ Not done in Phase 1
 - Tested: 12 database cases in a rolled-back transaction, 11 sender cases, 12 warrants cases.
 - Known limits: a send that Microsoft accepts but the board fails to record stays "unfinished" and blocks a
   second send until someone checks the Sent folder. `dispatch_end` trusts the caller's word that it sent.
+- Sending addresses set by Francis, 11 Dec: Personal Care from info@zionpersonalcareagency.com; Insurance, Mortgage and
+  Tax from contact@axfpro.com; Executive from his own agency address; Zion unchanged. Migration 0010: a test now
+  proves one address, so each shared mailbox is proven before use.

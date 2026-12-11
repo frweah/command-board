@@ -3,7 +3,7 @@ import { graphToken } from '../../../lib/graph';
 import { runRules, type Rule } from '../../../lib/rules';
 import { fetchWarrants, authNumbers } from '../../../lib/warrants';
 import { crmPayments, crmRecordFollowup } from '../../../lib/crm';
-import { SEND_STOPS, senderFor, splitDraft, sendMail, SENDERS } from '../../../lib/send';
+import { SEND_STOPS, senderFor, splitDraft, sendMail, SENDERS, allSenders } from '../../../lib/send';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -17,18 +17,20 @@ export async function POST(req: Request) {
   const b: any = await req.json().catch(() => ({}));
   const { data: conns } = await m.sb.from('connections').select('tenant_id,name,account');
 
+  // A test proves one sending address works. It goes only to the signed-in owner.
   if (b.test) {
-    const c = (conns || []).find((x: any) => x.name === b.test);
-    if (!c) return Response.json({ ok: false, message: 'That mailbox is not connected.' });
+    const sdr = allSenders((conns || []) as any).find((x) => x.address === String(b.test).toLowerCase());
+    const c = sdr && (conns || []).find((x: any) => x.name === sdr.connection);
+    if (!sdr || !c) return Response.json({ ok: false, message: 'That is not an address the board sends from, or its mailbox is not connected.' });
     const to = String(m.user.email || '').toLowerCase();
-    const begun = await m.sb.rpc('dispatch_begin', { p_item: null, p_connection: c.name, p_from: c.account, p_to: to, p_cc: '', p_subject: 'Command Board test message' });
+    const begun = await m.sb.rpc('dispatch_begin', { p_item: null, p_connection: c.name, p_from: sdr.address, p_to: to, p_cc: '', p_subject: 'Command Board test message' });
     if (begun.error) return Response.json({ ok: false, message: begun.error.message });
     const token = await graphToken(m.sb, c.tenant_id, c.name);
     const r = token
-      ? await sendMail(token, c.account, c.account, to, '', 'Command Board test message', 'This is a test from your Command Board. It was sent from ' + c.account + ' to prove that sending works. No reply is needed.')
+      ? await sendMail(token, c.account, sdr.address, to, '', 'Command Board test message', 'This is a test from your Command Board. It was sent from ' + sdr.address + ' to prove that sending from that address works. No reply is needed.')
       : { ok: false, detail: 'The connection has expired. Reconnect it in Settings.' };
     await m.sb.rpc('dispatch_end', { p_id: begun.data, p_ok: r.ok, p_detail: r.detail, p_crm: null });
-    return Response.json({ ok: r.ok, message: r.ok ? 'Test sent from ' + c.account + ' to ' + to + '.' : r.detail });
+    return Response.json({ ok: r.ok, message: r.ok ? 'Test sent from ' + sdr.address + ' to ' + to + '.' : r.detail });
   }
 
   const { data: it } = await m.sb.from('work_items').select('*').eq('item_id', String(b.item_id || '')).maybeSingle();

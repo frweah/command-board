@@ -584,10 +584,10 @@ function Board({ email }: { email: string }) {
                     {d.settings.sending_enabled ? 'Turn sending off' : 'Turn sending on'}</button>
                   <span className='tag'>{d.settings.sending_enabled ? 'On' : 'Off'}</span>
                 </div>
-                {d.conns.filter((c: any) => c.name.startsWith('microsoft')).map((c: any) => { const done = (d.settings.sending_tested || []).includes(c.name); return (
-                  <div key={c.name} className='row' style={{ gap: 10, alignItems: 'center', justifyContent: 'space-between' }}>
-                    <span style={{ fontSize: 14 }}><b>{c.account}:</b> {done ? 'test passed, ready to send' : 'needs one test before it can send'}</span>
-                    {isOwner && <button className='btn' disabled={!d.settings.sending_enabled || sn === 'busy'} onClick={async () => { setSn('busy'); try { const j = await authed('/api/send', { test: c.name }); setSn(j.message || ''); load(); } catch { setSn('The test could not run.'); } }}>Send a test to me</button>}
+                {Array.from(new Set(Object.keys(SEND_FROM).flatMap((e) => sendAddresses(e, d.conns)))).map((a) => { const done = (d.settings.sending_tested || []).includes(a); const who = Object.keys(SEND_FROM).filter((e) => sendAddresses(e, d.conns).includes(a)).join(', '); return (
+                  <div key={a} className='row' style={{ gap: 10, alignItems: 'center', justifyContent: 'space-between' }}>
+                    <span style={{ fontSize: 14 }}><b>{a}</b> ({who}): {done ? 'test passed, ready to send' : 'needs one test before it can send'}</span>
+                    {isOwner && <button className='btn' disabled={!d.settings.sending_enabled || sn === 'busy'} onClick={async () => { setSn('busy'); try { const j = await authed('/api/send', { test: a }); setSn(j.message || ''); load(); } catch { setSn('The test could not run.'); } }}>Send a test to me</button>}
                   </div>); })}
                 {sn && sn !== 'busy' && <span style={{ fontSize: 14 }} role='status'>{sn}</span>}
                 {d.sent.length > 0 && <div className='col' style={{ gap: 4 }}><span className='lab'>Sent from the board</span>
@@ -632,14 +632,18 @@ function Board({ email }: { email: string }) {
   );
 }
 
-const SEND_FROM: Record<string, { connection: string; shared: string[] }> = {
-  'Zion Voc Rehab': { connection: 'microsoft-zion', shared: ['office@zionvocrehab.com', 'billing@zionvocrehab.com'] },
-  Insurance: { connection: 'microsoft', shared: [] }, Mortgage: { connection: 'microsoft', shared: [] }, Tax: { connection: 'microsoft', shared: [] }, Executive: { connection: 'microsoft', shared: [] },
+const SEND_FROM: Record<string, { connection: string; from: string[] }> = {
+  'Zion Voc Rehab': { connection: 'microsoft-zion', from: ['me', 'office@zionvocrehab.com', 'billing@zionvocrehab.com'] },
+  'Personal Care': { connection: 'microsoft', from: ['info@zionpersonalcareagency.com'] },
+  Insurance: { connection: 'microsoft', from: ['contact@axfpro.com'] }, Mortgage: { connection: 'microsoft', from: ['contact@axfpro.com'] }, Tax: { connection: 'microsoft', from: ['contact@axfpro.com'] },
+  Executive: { connection: 'microsoft', from: ['me'] },
 };
+const sendAddresses = (entity: string, conns: any[]): string[] => { const s = SEND_FROM[entity]; const acc = s ? conns.find((c: any) => c.name === s.connection)?.account : ''; return s && acc ? s.from.map((f) => (f === 'me' ? acc : f)) : []; };
 
 function Details({ item, d, color, update, close, authed, reload }: any) {
   const sf = SEND_FROM[item.entity];
-  const sAccount: string = sf ? d.conns.find((c: any) => c.name === sf.connection)?.account || '' : '';
+  const sFrom = sendAddresses(item.entity, d.conns);
+  const sAccount: string = sFrom[0] || '';
   const subj0 = (String(item.draft_output || '').match(/^\s*subject:\s*(.+)/i) || [])[1] || '';
   const [mail, setMail] = useState({ from: sAccount, to: '', cc: '', subject: subj0.trim() });
   const [sendState, setSendState] = useState<'' | 'confirm' | 'busy'>('');
@@ -740,7 +744,7 @@ function Details({ item, d, color, update, close, authed, reload }: any) {
             : !sAccount ? <span className='muted' style={{ fontSize: 14 }}>The mailbox for {item.entity} is not connected. Connect it in Settings.</span>
             : <>
                 <div className='col'><label className='lab' htmlFor='sfr'>From</label>
-                  <select id='sfr' className='fld' value={mail.from} onChange={(e) => { setMail({ ...mail, from: e.target.value }); setSendState(''); }}>{[sAccount, ...sf.shared].map((a) => <option key={a}>{a}</option>)}</select></div>
+                  <select id='sfr' className='fld' value={mail.from} onChange={(e) => { setMail({ ...mail, from: e.target.value }); setSendState(''); }}>{sFrom.map((a) => <option key={a}>{a}</option>)}</select></div>
                 <div className='col'><label className='lab' htmlFor='sto'>To (you type this; the board never picks a recipient)</label>
                   <input id='sto' className='fld' type='email' value={mail.to} onChange={(e) => { setMail({ ...mail, to: e.target.value }); setSendState(''); }} placeholder='name@example.com' /></div>
                 <div className='col'><label className='lab' htmlFor='scc'>Copy to (optional, commas between addresses)</label>
