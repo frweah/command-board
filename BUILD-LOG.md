@@ -46,3 +46,12 @@ Not done in Phase 1
 - `/api/day` reads today's events from Google and, once connected, Outlook. Events are shown and never stored. Overlapping timed events are marked as conflicts. Day window and conflict logic tested, including the daylight-saving day.
 - Sign-off list sorted oldest first with aging labels from the 2 hour, 4 hour and 1 day settings.
 - Not built: Chief-of-Staff agent on mail, calendar conflicts as work items, notifications.
+
+## 2026-12-11 Phase 3 part 2 and Phase 4 part 1
+
+- `agent_ingest` (migration 0006): an agent adds an item with an idempotency key; a repeat adds nothing. NOT YET TESTED in the database: the test run was waiting on a confirmation prompt that got no answer.
+- `/api/day` reads seven days and raises one Executive item per calendar clash, straight to Needs you. The item holds times and a pointer, never event titles. A clash that is later fixed on the calendar leaves its item behind to be completed by hand.
+- Batch approve on Needs you; an item with a failed blocking check has no one-tap approve.
+- Standing approvals: Settings card to approve and revoke templates. A tier 2 draft clears only on an exact template match (`lib/standing.ts`, 10 cases tested). Before this, the reviewer step matched on entity and category alone; no standing approval existed, so nothing cleared that way.
+- A placeholder takes at most 40 characters on one line with no sentence break. It cannot judge what a short value says.
+- Not built: promotion proposals after 20 unedited approvals, delegates, "Sent under standing approval" view (needs dispatch).

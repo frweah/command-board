@@ -6,6 +6,7 @@ import { runRules, FIXABLE, type Rule } from './rules';
 import { TRIAGE, EXECUTION, REVIEWER } from './prompts';
 import { graphToken } from './graph';
 import { fetchWarrants } from './warrants';
+import { standingFor, type Standing } from './standing';
 
 type Step = { item_id: string; title: string; step: string; result: string };
 const PRIORITIES = ['Critical', 'High', 'Normal', 'Low'];
@@ -22,7 +23,7 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
     sb.from('actors').select('name,kind,role,active').eq('tenant_id', tenant),
     sb.from('rule_checks').select('entity,rule_key,description,severity').eq('tenant_id', tenant).eq('active', true),
     sb.from('model_usage').select('*').eq('tenant_id', tenant).order('day', { ascending: false }).limit(1),
-    sb.from('standing_approvals').select('entity,category,approved_at,revoked_at').eq('tenant_id', tenant),
+    sb.from('standing_approvals').select('entity,category,template,recipient_class,approved_at,revoked_at').eq('tenant_id', tenant),
   ]);
   if (!settings) return { ok: false, message: 'Settings could not be read.', steps, remaining: 0 };
   if (settings.agents_paused) return { ok: true, message: 'Agents are paused.', paused: true, steps, remaining: 0 };
@@ -168,7 +169,7 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
             }
           } else {
             const plan = { review: { verdict: 'pass', findings } };
-            const hasStanding = (standing || []).some((s: any) => s.entity === it.entity && s.category === it.category && s.approved_at && !s.revoked_at);
+            const hasStanding = Boolean(standingFor((standing || []) as Standing[], it));
             if (needPerson.length) {
               await step(it, it.reviewer_agent, 'Pending Review', { status: 'Escalated to Founder', plan,
                 review_notes: 'Reviewer passed the draft. You need to settle:\n' + needPerson.map((c: any) => '- ' + c.description + (c.detail ? ' (' + c.detail + ')' : '')).join('\n') + (notes ? '\nReviewer: ' + notes : '') });

@@ -98,12 +98,13 @@ function Board({ email }: { email: string }) {
   const [msNote, setMsNote] = useState('');
   const [gNote, setGNote] = useState('');
   const [picked, setPicked] = useState<string[]>([]);
+  const [sa, setSa] = useState({ entity: '', category: '', recipient_class: '', template: '' });
   const [day, setDay] = useState<any>(null);
   const [q, setQ] = useState('');
   const [fActor, setFActor] = useState('All');
 
   const load = useCallback(async () => {
-    const [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings, conns, fails] = await Promise.all([
+    const [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings, conns, fails, standing] = await Promise.all([
       supabase.from('tenants').select('*').limit(1),
       supabase.from('entities').select('*').eq('active', true).order('sort'),
       supabase.from('actors').select('*').eq('active', true).order('name'),
@@ -116,12 +117,13 @@ function Board({ email }: { email: string }) {
       supabase.from('tenant_settings').select('*').limit(1),
       supabase.from('connections').select('name,account,updated_at'),
       supabase.from('check_results').select('item_id').eq('passed', false).eq('superseded', false).eq('severity', 'block'),
+      supabase.from('standing_approvals').select('*').is('revoked_at', null).order('approved_at', { ascending: false }),
     ]);
     const bad = [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings].find((r) => r.error);
     if (bad) { setErr(bad.error!.message); return; }
     setD({
       tenant: tenants.data![0], entities: entities.data, actors: actors.data, statuses: statuses.data,
-      transitions: transitions.data, items: items.data, log: log.data, rules: rules.data, feeds: feeds.data, settings: settings.data![0], conns: conns.data || [],
+      transitions: transitions.data, items: items.data, log: log.data, rules: rules.data, feeds: feeds.data, settings: settings.data![0], conns: conns.data || [], standing: standing.data || [],
       fails: (fails.data || []).reduce((m: Record<string, number>, r: any) => { m[r.item_id] = (m[r.item_id] || 0) + 1; return m; }, {}),
     });
   }, []);
@@ -148,23 +150,23 @@ function Board({ email }: { email: string }) {
     })();
   }, [waiting, agentNote, load]);
 
-  // Today's schedule is read live from the calendars while Executive Day is open, and again every five minutes.
+  // Today's schedule is read live from the calendars while the board is open, and again every five minutes.
   const hasCalendar = !!d && d.conns.some((c: any) => c.name === 'google' || c.name === 'microsoft');
   useEffect(() => {
-    if (view !== 'day' || !hasCalendar) return;
+    if (!hasCalendar) return;
     let off = false;
     const go = async () => {
       try {
         const { data } = await supabase.auth.getSession();
         const res = await fetch('/api/day', { method: 'POST', headers: { authorization: 'Bearer ' + (data.session?.access_token || '') } });
         const j = await res.json();
-        if (!off && j.ok) setDay(j);
+        if (!off && j.ok) { setDay(j); if (j.raised) load(); }
       } catch { /* keep the last schedule on screen */ }
     };
     go();
     const t = setInterval(go, 300000);
     return () => { off = true; clearInterval(t); };
-  }, [view, hasCalendar]);
+  }, [hasCalendar, load]);
 
   const act = async (p: PromiseLike<{ error: any }>) => {
     setErr('');
@@ -493,6 +495,30 @@ function Board({ email }: { email: string }) {
               </div>
               <div className='box card'><h2 style={{ fontSize: 15 }}>Rule checks</h2>
                 {d.rules.map((r: any) => <div key={r.id} className='row' style={{ justifyContent: 'space-between', fontSize: 14, gap: 8 }}><span><b>{r.entity}:</b> {r.description}</span><span className='tag'>{r.severity === 'block' ? 'Blocks' : 'Flags'}</span></div>)}
+              </div>
+              <div className='box card'><h2 style={{ fontSize: 15 }}>Standing approvals</h2>
+                <p className='muted' style={{ fontSize: 14 }}>A tier 2 draft clears without you only when it matches one of these templates word for word, apart from the {'{placeholders}'}. Each placeholder takes one short value such as a name, date or time.</p>
+                {d.standing.length === 0 && <span className='muted' style={{ fontSize: 14 }}>None yet. Every outside message waits for you.</span>}
+                {d.standing.map((x: any) => (
+                  <div key={x.id} className='box col' style={{ padding: 12, gap: 6 }}>
+                    <div className='row' style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                      <b style={{ fontSize: 14 }}>{x.entity} · {x.category} · to {x.recipient_class}</b>
+                      <button className='btn warn' style={{ fontSize: 13 }} onClick={() => act(supabase.from('standing_approvals').update({ revoked_at: new Date().toISOString() }).eq('id', x.id))}>Revoke</button>
+                    </div>
+                    <span style={{ fontSize: 13, whiteSpace: 'pre-wrap', color: '#344054' }}>{x.template}</span>
+                    <span className='muted' style={{ fontSize: 12 }}>Approved by {x.approved_by} · {x.approved_at ? new Date(x.approved_at).toLocaleDateString() : ''}</span>
+                  </div>
+                ))}
+                <div className='row' style={{ gap: 8 }}>
+                  <div className='col'><label className='lab' htmlFor='sae'>Entity</label>
+                    <select id='sae' className='fld' value={sa.entity} onChange={(e) => setSa({ ...sa, entity: e.target.value })}><option value=''>Choose…</option>{d.entities.map((e: any) => <option key={e.key} value={e.key}>{e.label}</option>)}</select></div>
+                  <div className='col'><label className='lab' htmlFor='sac'>Category</label><input id='sac' className='fld' value={sa.category} onChange={(e) => setSa({ ...sa, category: e.target.value })} placeholder='Appointment confirmation' /></div>
+                  <div className='col'><label className='lab' htmlFor='sar'>Sent to</label><input id='sar' className='fld' value={sa.recipient_class} onChange={(e) => setSa({ ...sa, recipient_class: e.target.value })} placeholder='Existing clients' /></div>
+                </div>
+                <div className='col'><label className='lab' htmlFor='sat'>Template</label>
+                  <textarea id='sat' className='fld' rows={4} value={sa.template} onChange={(e) => setSa({ ...sa, template: e.target.value })} placeholder={'Hello {name},\n\nThis confirms your appointment on {date} at {time}.'} /></div>
+                <div><button className='btn' disabled={!sa.entity || !sa.category.trim() || !sa.recipient_class.trim() || !sa.template.trim()}
+                  onClick={async () => { await act(supabase.from('standing_approvals').insert({ tenant_id: d.tenant.id, entity: sa.entity, category: sa.category.trim(), recipient_class: sa.recipient_class.trim(), template: sa.template, approved_by: email, approved_at: new Date().toISOString() })); setSa({ entity: '', category: '', recipient_class: '', template: '' }); }}>Approve this template</button></div>
               </div>
               <div className='box card'><h2 style={{ fontSize: 15 }}>Google Calendar connection</h2>
                 <p className='muted' style={{ fontSize: 14 }}>Read-only, main calendar. Events are shown on Executive Day and are not stored.</p>
