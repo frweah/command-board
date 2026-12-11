@@ -55,5 +55,14 @@ export function runRules(rules: Rule[], c: Ctx): Result[] {
   return out;
 }
 
+// Checked before any model sees an item: these never belong in a prompt. Health wording is checked the same way once
+// an item is already filed under an entity that has the health rule.
+export function neverToModel(text: string, entity: string, rules: Rule[]): string | null {
+  if (hasSsn(text)) return 'what looks like a Social Security number';
+  if (hasCard(text)) return 'what looks like a card number';
+  if (rules.some((r) => r.rule_key === 'no_health_detail' && r.entity === entity) && HEALTH.test(text)) return 'health wording';
+  return null;
+}
+
 // Failures a redraft can fix. Anything else that fails needs a person.
 export const FIXABLE = new Set(['no_card_numbers', 'no_ssn_return_data', 'no_rate_terms', 'no_health_detail', 'nmls_disclosure']);

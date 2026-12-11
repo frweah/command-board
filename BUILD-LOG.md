@@ -63,3 +63,10 @@ Not done in Phase 1
 - Outside messages have a floor of tier 2 (was 3), so a standing approval can apply; Zion "Billing follow-up" is pinned at tier 3. A tier 2 item with no exact template match still goes to the owner.
 - `promotion_candidates()`: suggests a template after `promote_after` (20) unedited approvals of the same entity and category.
 - Database test, rolled back: 18 checks, all as expected.
+
+## 2026-12-11 Phase 6 and Phase 7 checks
+
+- Sensitive-data rules read the item's own words as well as the draft. Phase 6 acceptance test passed live on a made-up item: health wording in a Personal Care item failed the blocking check and the item went to Needs you.
+- Pre-model check (`neverToModel`): an item with what looks like a Social Security number or card number is never sent to a model; health wording likewise once an item is filed under an entity with the health rule. Known limit: a captured item is not filed under an entity until triage, so health wording in a freshly captured item is seen by the triage model once.
+- `create_tenant(name, owner_email, entities)` (migration 0008): operator-only. Cross-tenant test, rolled back: a second tenant saw 0 rows of tenant 1 across 14 tables and could not update, insert into, step, or pause tenant 1; tenant 1 saw nothing of tenant 2. Tested at the database policy level, not through a second signed-in browser.
+- One board per sign-in address for now: the app and `agent_ingest` take the member's first tenant.

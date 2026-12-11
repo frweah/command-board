@@ -2,7 +2,7 @@
 // The model proposes; this code and the database decide. No step here sends anything outside the board.
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { askModel, RATE } from './model';
-import { runRules, FIXABLE, type Rule } from './rules';
+import { runRules, FIXABLE, neverToModel, type Rule } from './rules';
 import { TRIAGE, EXECUTION, REVIEWER } from './prompts';
 import { graphToken } from './graph';
 import { fetchWarrants } from './warrants';
@@ -101,7 +101,21 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
     if (calls >= budget || stopped) break;
     let result = '';
     try {
-      if (it.status === 'Ingested') {
+      const banned = ['Ingested', 'Queued', 'Needs Revision'].includes(it.status)
+        ? neverToModel([it.title, it.summary, it.source_note].filter(Boolean).join('\n'), it.entity, (rules || []) as Rule[]) : null;
+      if (banned && triager) {
+        // Code stops here: the item is not shown to any model.
+        const who = it.status === 'Ingested' ? triager : (executors.includes(it.assigned_executor) ? it.assigned_executor : executors[0]);
+        if (it.status === 'Queued') await step(it, who, 'Queued', { status: 'In Progress', assigned_executor: who });
+        if (it.status === 'Queued' || it.status === 'Needs Revision') {
+          if (it.status === 'Needs Revision') await step(it, who, 'Needs Revision', { status: 'In Progress' });
+          await step(it, who, 'In Progress', { status: 'Pending Review' });
+          await step(it, it.reviewer_agent, 'Pending Review', { status: 'Escalated to Founder', review_notes: 'Not shown to the AI: the item contains ' + banned + '. Reword it, or handle it outside the board.' });
+        } else {
+          await step(it, who, 'Ingested', { status: 'Escalated to Founder', summary: 'Not read by the AI: this item contains ' + banned + '. Reword it, or handle it outside the board.' });
+        }
+        result = 'Held back from the model: ' + banned + '.';
+      } else if (it.status === 'Ingested') {
         if (!triager) { result = 'No triage agent is active.'; }
         else {
           const j = await ask(TRIAGE, { item: view(it), context: noContext, entities: entityKeys, actors: [...executors, ...people] },
