@@ -105,6 +105,7 @@ function Board({ email }: { email: string }) {
   const [wr, setWr] = useState<any>(null);
   const [sn, setSn] = useState('');
   const [mr, setMr] = useState('');
+  const [pc, setPc] = useState<any>(null);
   const [day, setDay] = useState<any>(null);
   const [q, setQ] = useState('');
   const [fActor, setFActor] = useState('All');
@@ -640,6 +641,15 @@ function Board({ email }: { email: string }) {
                 <p className='muted' style={{ fontSize: 14 }}>Checks that the board can reach the model with the key saved on the server.</p>
                 <div className='row' style={{ gap: 10 }}><button className='btn' disabled={mc === 'Checking…'} onClick={checkModel}>Test connection</button>{mc && <span style={{ fontSize: 14 }} role='status'>{mc}</span>}</div>
                 {spend && <p className='muted' style={{ fontSize: 14 }}>Model spend: {spend}.</p>}
+              </div>
+              <div className='box card'><h2 style={{ fontSize: 15 }}>Grok and Muse</h2>
+                <p className='muted' style={{ fontSize: 14 }}>Grok (xAI) does research, monitoring and fact-checking with live web and X search. Muse (Meta) writes marketing copy and makes images. Zion Voc Rehab and Personal Care work never goes to either.</p>
+                <div><button className='btn' disabled={pc === 'busy'} onClick={async () => { setPc('busy'); try { setPc(await authed('/api/providers-check')); } catch { setPc({ ok: false, message: 'The check could not run.' }); } }}>Test both connections</button></div>
+                {pc === 'busy' && <span className='muted' style={{ fontSize: 14 }} role='status'>Asking both…</span>}
+                {pc && pc !== 'busy' && (pc.ok ? <div className='col' style={{ gap: 4 }} role='status'>
+                  <span style={{ fontSize: 14, color: pc.grok.ok ? undefined : '#B42318' }}><b>Grok:</b> {pc.grok.ok ? 'connected (' + pc.grok.model + '), ' + pc.grok.sources + ' sources cited. Zero data retention: ' + pc.grok.zdr + '. It said: ' + pc.grok.message : pc.grok.message}</span>
+                  <span style={{ fontSize: 14, color: pc.muse.ok ? undefined : '#B42318' }}><b>Muse:</b> {pc.muse.ok ? 'connected (' + pc.muse.model + ').' : pc.muse.message}{pc.muse.models ? ' Models on this key: ' + pc.muse.models.join(', ') + '.' : ''}</span>
+                </div> : <span className='err' style={{ fontSize: 14 }} role='alert'>{pc.message}</span>)}
               </div>
             </>
           )}
