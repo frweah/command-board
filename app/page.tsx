@@ -101,6 +101,7 @@ function Board({ email }: { email: string }) {
   const [sa, setSa] = useState({ entity: '', category: '', recipient_class: '', template: '' });
   const [np, setNp] = useState({ email: '', role: 'delegate' });
   const [wq, setWq] = useState('');
+  const [boxes, setBoxes] = useState<any>(null);
   const [wr, setWr] = useState<any>(null);
   const [day, setDay] = useState<any>(null);
   const [q, setQ] = useState('');
@@ -568,6 +569,10 @@ function Board({ email }: { email: string }) {
                     {isOwner && <button className='btn' onClick={() => connectMs(key)}>{c ? 'Reconnect' : 'Connect'}</button>}
                   </div>); })}
                 {msNote && <span style={{ fontSize: 14 }} role='status'>{msNote}</span>}
+                <div><button className='btn' disabled={boxes === 'busy'} onClick={async () => { setBoxes('busy'); try { setBoxes(await authed('/api/mail-status')); } catch { setBoxes({ ok: false, message: 'The check could not run.' }); } }}>Check which mailboxes can be reached</button></div>
+                {boxes && boxes !== 'busy' && (boxes.ok
+                  ? boxes.boxes.map((b: any) => <span key={b.connection + b.address} style={{ fontSize: 14, color: b.ok ? undefined : '#B42318' }} role='status'>{b.address}: {b.ok ? 'reachable, ' + b.unread + ' unread of ' + b.total + ' in the inbox' : b.note}</span>)
+                  : <span className='err' style={{ fontSize: 14 }}>{boxes.message}</span>)}
               </div>
               <div className='box card'><h2 style={{ fontSize: 15 }}>Warrants check</h2>
                 <p className='muted' style={{ fontSize: 14 }}>Type one or more authorization numbers to see whether the warrant index already shows a payment. This is the same check the agents run before a USOR payment follow-up.</p>
