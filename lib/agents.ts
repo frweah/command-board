@@ -130,7 +130,7 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
     const channel = clip(j.proposed_action?.channel, 20).toLowerCase();
     const external = it.external || j.proposed_action?.sends_outside === true || channel === 'email' || channel === 'sms';
     const cited: any[] = Array.isArray(j.__sources) ? j.__sources : [];
-    const text = clip(j.draft_output + (cited.length ? '\n\nSources:\n' + cited.map((s) => '- ' + (s.title ? s.title + ': ' : '') + s.url).join('\n') : ''), 20000);
+    const text = clip(j.draft_output + (cited.length ? '\n\nSources:\n' + cited.map((s) => '- ' + (s.title && !/^https?:\/\//i.test(s.title) && !/^\d+$/.test(s.title) ? s.title + ': ' : '') + s.url).join('\n') : ''), 20000);
     // The warrants record is read fresh for each draft that could be a payment follow-up, and never stored.
     const needsWarrants = external && (rules || []).some((r: any) => r.rule_key === 'warrants_check' && r.entity === it.entity);
     const msToken = needsWarrants ? await graphToken(sb, tenant) : null;
