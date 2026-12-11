@@ -66,4 +66,4 @@ export function neverToModel(text: string, entity: string, rules: Rule[]): strin
 }
 
 // Failures a redraft can fix. Anything else that fails needs a person.
-export const FIXABLE = new Set(['no_card_numbers', 'no_ssn_return_data', 'no_rate_terms', 'no_health_detail', 'nmls_disclosure']);
+export const FIXABLE = new Set(['grok_fact_check', 'no_card_numbers', 'no_ssn_return_data', 'no_rate_terms', 'no_health_detail', 'nmls_disclosure']);

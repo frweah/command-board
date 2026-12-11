@@ -110,3 +110,18 @@ Not done in Phase 1
 - Known limits: the subject line and the triage summary are stored on the item, so some client detail can land
   there. A reply goes out as a new message, not threaded onto the original. Mail in other folders, or already
   read, is not picked up. The Zion group is switchable but policy version 2 forbids it until version 3 is adopted.
+
+## 11 Dec 2026: Grok and Muse
+
+- Francis chose Grok direct from xAI (live web and X search) and Meta's Muse for marketing. Keys are in Vercel as
+  `XAI_API_KEY` and `META_API_KEY`. `lib/providers.ts` holds both callers; `/api/providers-check` tests them.
+- Two new agents: Research agent (role `researcher`, runs on Grok with search, appends its sources to the draft) and
+  Marketing agent (role `marketer`, runs on Muse). Triage is shown both with a one-line description.
+- Marketing copy gets a Grok fact-check before review, stored as rule result `grok_fact_check`. A failed check is
+  sent back for a redraft; a check that cannot run goes to a person.
+- Zion Voc Rehab and Personal Care items stay on the Azure model whichever agent holds them.
+- An outside model that refuses (billing, bad key) escalates the item with the reason instead of retrying.
+- Spend: outside-model tokens are recorded at their Azure-equivalent weight so the one daily cap covers all three.
+  xAI's per-search charges are not counted.
+- First check: Grok answered with a live source; zero data retention reported off. Muse key valid but Meta
+  returned a billing error. Image generation (muse-image-1.0) and transcription are not built yet.
