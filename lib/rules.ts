@@ -4,7 +4,7 @@ export type Rule = { entity: string; rule_key: string; description: string; seve
 export type Result = { rule_key: string; description: string; passed: boolean; detail: string | null; severity: string; fixable: boolean };
 import { checkWarrants, type WarrantData } from './warrants';
 
-type Ctx = { entity: string; category: string; external: boolean; channel: string; draft: string; warrants?: WarrantData | null };
+type Ctx = { entity: string; category: string; external: boolean; channel: string; draft: string; itemText?: string; warrants?: WarrantData | null };
 
 const UNCONFIRMED = 'Cannot be confirmed by code yet: ';
 const digits = (s: string) => s.replace(/\D/g, '');
@@ -22,12 +22,15 @@ const PAYMENT_FOLLOWUP = /(payment|billing|invoice|warrant|usor|authorization)/i
 // Returns null when a rule does not apply to this item.
 function run(key: string, c: Ctx): { passed: boolean; detail: string | null; fixable: boolean } | null {
   const t = c.draft || '';
+  // Sensitive-data rules read the item's own words as well as the draft. A redraft cannot fix the item, so a person must.
+  const it = c.itemText || '';
+  const inItem = (found: boolean, what: string) => (found ? { passed: false, detail: what + ' appears in the item itself, not only the draft. Reword the item or handle it outside the board.', fixable: false } : null);
   switch (key) {
     case 'no_verify_marker': return /\[VERIFY:/i.test(t) ? { passed: false, detail: 'The draft still has a [VERIFY: ...] marker.', fixable: false } : { passed: true, detail: null, fixable: true };
-    case 'no_card_numbers': return hasCard(t) ? { passed: false, detail: 'A card number appears in the draft.', fixable: true } : { passed: true, detail: null, fixable: true };
-    case 'no_ssn_return_data': return hasSsn(t) ? { passed: false, detail: 'A Social Security number appears in the draft.', fixable: true } : { passed: true, detail: null, fixable: true };
+    case 'no_card_numbers': return inItem(hasCard(it), 'A card number') || (hasCard(t) ? { passed: false, detail: 'A card number appears in the draft.', fixable: true } : { passed: true, detail: null, fixable: true });
+    case 'no_ssn_return_data': return inItem(hasSsn(it), 'A Social Security number') || (hasSsn(t) ? { passed: false, detail: 'A Social Security number appears in the draft.', fixable: true } : { passed: true, detail: null, fixable: true });
     case 'no_rate_terms': { const m = t.match(RATE_TERMS); return m ? { passed: false, detail: 'Rate, payment, term or eligibility wording found: "' + m[0].slice(0, 40) + '".', fixable: true } : { passed: true, detail: null, fixable: true }; }
-    case 'no_health_detail': { const m = t.match(HEALTH); return m ? { passed: false, detail: 'Health wording found: "' + m[0].slice(0, 40) + '".', fixable: true } : { passed: true, detail: null, fixable: true }; }
+    case 'no_health_detail': { const mi = it.match(HEALTH); if (mi) return inItem(true, 'Health wording ("' + mi[0].slice(0, 40) + '")'); const m = t.match(HEALTH); return m ? { passed: false, detail: 'Health wording found: "' + m[0].slice(0, 40) + '".', fixable: true } : { passed: true, detail: null, fixable: true }; }
     case 'nmls_disclosure': if (!c.external) return null; return /NMLS/i.test(t) ? { passed: true, detail: null, fixable: true } : { passed: false, detail: 'The NMLS and sponsor disclosure line is missing.', fixable: true };
     case 'zion_sender': if (!c.external) return null; return { passed: false, detail: UNCONFIRMED + 'no Zion mailbox is connected for sending.', fixable: false };
     case 'warrants_check': if (!c.external || !PAYMENT_FOLLOWUP.test(c.category + ' ' + t)) return null; return { ...checkWarrants(t, c.warrants ?? null), fixable: false };

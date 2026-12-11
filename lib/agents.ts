@@ -89,7 +89,7 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
     const needsWarrants = external && (rules || []).some((r: any) => r.rule_key === 'warrants_check' && r.entity === it.entity);
     const msToken = needsWarrants ? await graphToken(sb, tenant) : null;
     const warrants = msToken ? await fetchWarrants(msToken) : null;
-    const results = runRules((rules || []) as Rule[], { entity: it.entity, category: it.category, external, channel, draft: text, warrants });
+    const results = runRules((rules || []) as Rule[], { entity: it.entity, category: it.category, external, channel, draft: text, warrants, itemText: [it.title, it.summary, it.source_note].filter(Boolean).join('\n') });
     await step(it, who, 'In Progress', {
       status: 'Pending Review', draft_output: text, external,
       plan: { execution: { recipient_or_target: clip(j.proposed_action?.recipient_or_target, 200), channel, notes: clip(j.execution_notes, 2000) } },
@@ -141,14 +141,15 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
         if (!agentNames.includes(it.reviewer_agent)) continue;
         const { data: cr } = await sb.from('check_results').select('rule_key,description,passed,detail,severity').eq('item_id', it.item_id).eq('superseded', false);
         const failed = (cr || []).filter((c: any) => !c.passed && c.severity === 'block');
-        const fixable = failed.filter((c: any) => FIXABLE.has(c.rule_key));
-        const needPerson = failed.filter((c: any) => !FIXABLE.has(c.rule_key));
+        const canRedraft = (c: any) => FIXABLE.has(c.rule_key) && !String(c.detail || '').includes('appears in the item itself');
+        const fixable = failed.filter(canRedraft);
+        const needPerson = failed.filter((c: any) => !canRedraft(c));
         const markers = (String(it.draft_output || '').match(/\[VERIFY:[^\]]*\]/gi) || []).map((m) => 'Open in the draft, to be supplied by the founder: ' + m);
         const j = await ask(REVIEWER, {
           item: { ...view(it), draft_output: it.draft_output, missing_info: [...(it.plan?.missing_info || []), ...markers] },
           context: noContext,
           // The reviewer sees the checks a redraft can change. Checks only a person can settle are decided by code below.
-          rule_results: (cr || []).filter((c: any) => c.passed || FIXABLE.has(c.rule_key)),
+          rule_results: (cr || []).filter((c: any) => c.passed || canRedraft(c)),
         }, (x) => x?.verdict === 'pass' || x?.verdict === 'needs_revision');
         if (!j) { result = stopped || 'The reviewer gave no usable verdict. It will be tried again.'; }
         else {
