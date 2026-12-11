@@ -682,7 +682,7 @@ function Board({ email }: { email: string }) {
                 <div><button className='btn' disabled={pc === 'busy'} onClick={async () => { setPc('busy'); try { setPc(await authed('/api/providers-check')); } catch { setPc({ ok: false, message: 'The check could not run.' }); } }}>Test both connections</button></div>
                 {pc === 'busy' && <span className='muted' style={{ fontSize: 14 }} role='status'>Asking both…</span>}
                 {pc && pc !== 'busy' && (pc.ok ? <div className='col' style={{ gap: 4 }} role='status'>
-                  <span style={{ fontSize: 14, color: pc.grok.ok ? undefined : '#B42318' }}><b>Grok:</b> {pc.grok.ok ? 'connected (' + pc.grok.model + '), ' + pc.grok.sources + ' sources cited. Zero data retention: ' + pc.grok.zdr + '. It said: ' + pc.grok.message : pc.grok.message}</span>
+                  <span style={{ fontSize: 14, color: pc.grok.ok ? undefined : '#B42318' }}><b>Grok:</b> {pc.grok.ok ? 'connected (' + pc.grok.model + '). Zero data retention: ' + (pc.grok.zdr === 'true' ? 'on' : pc.grok.zdr === 'false' ? 'off' : pc.grok.zdr) + '. Watches and fact-checks use ' + pc.grok.light + '.' + (pc.grok.models ? ' Models on this key: ' + pc.grok.models.join(', ') + '.' : '') : pc.grok.message}</span>
                   <span style={{ fontSize: 14, color: pc.muse.ok ? undefined : '#B42318' }}><b>Muse:</b> {pc.muse.ok ? 'connected (' + pc.muse.model + ').' : pc.muse.message}{pc.muse.models ? ' Models on this key: ' + pc.muse.models.join(', ') + '.' : ''}</span>
                 </div> : <span className='err' style={{ fontSize: 14 }} role='alert'>{pc.message}</span>)}
               </div>
