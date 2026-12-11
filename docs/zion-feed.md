@@ -43,3 +43,18 @@ $$;
 revoke all on function command_board.zion_next_steps() from public;
 grant execute on function command_board.zion_next_steps() to command_board_reader;
 ```
+
+## Update, 2026-12-11 midday
+
+- Decision changed: the board may send Zion billing follow-ups itself, and each send is recorded in the CRM.
+- Correction: the CRM's `chase_invoices` nudges staff inside the CRM; it does not email USOR. `chase_sent` only counts referral nudges and ending chases. There is no CRM counter of USOR payment follow-ups for the board to collide with.
+- The CRM role is now `command_board_agent` (was `command_board_reader`), still unable to log in. It can run two functions and nothing else:
+  - `command_board.zion_next_steps()`: read the owner's what's-next list.
+  - `command_board.record_followup(authorization, to, sent_at, key)`: add one contact-log line ("Email sent", Outbound) on the client that owns the authorization. A repeat of the same key adds nothing. Tested in a rolled-back transaction.
+- Finding: `invoices`, `payments` and the warrant tables are empty, but `authorizations` carries `submitted_on`, `paid_on`, `paid_amount` and `warrant`. On 2026-12-11, 150 authorizations were marked paid, the latest on 2026-12-03, which is newer than `Warrant Index.xlsx` (2026-11-05). The warrants rule should also ask the CRM whether an authorization is marked paid. Needs a third read function and the role's password.
+
+```sql
+alter role command_board_reader rename to command_board_agent;
+alter role command_board_agent reset default_transaction_read_only;
+-- then command_board.record_followup as created on 2026-12-11 (see the CRM database for the body)
+```
