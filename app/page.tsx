@@ -108,12 +108,15 @@ function Board({ email }: { email: string }) {
   const [pc, setPc] = useState<any>(null);
   const [wt, setWt] = useState({ topic: '', entity: 'Executive', every_hours: 24 });
   const [wn, setWn] = useState('');
+  const [ca, setCa] = useState({ name: '', instructions: '', engine: 'grok-light', home_entity: 'Executive' });
+  const [openAgent, setOpenAgent] = useState('');
+  const [ne, setNe] = useState('');
   const [day, setDay] = useState<any>(null);
   const [q, setQ] = useState('');
   const [fActor, setFActor] = useState('All');
 
   const load = useCallback(async () => {
-    const [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings, conns, fails, standing, people, promo, sent, watches] = await Promise.all([
+    const [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings, conns, fails, standing, people, promo, sent, watches, customs] = await Promise.all([
       supabase.from('tenants').select('*').limit(1),
       supabase.from('entities').select('*').eq('active', true).order('sort'),
       supabase.from('actors').select('*').eq('active', true).order('name'),
@@ -131,12 +134,13 @@ function Board({ email }: { email: string }) {
       supabase.rpc('promotion_candidates'),
       supabase.from('dispatches').select('*').order('created_at', { ascending: false }).limit(25),
       supabase.from('watches').select('*').order('created_at'),
+      supabase.from('actors').select('*').eq('role', 'custom').order('name'),
     ]);
     const bad = [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings].find((r) => r.error);
     if (bad) { setErr(bad.error!.message); return; }
     setD({
       tenant: tenants.data![0], entities: entities.data, actors: actors.data, statuses: statuses.data,
-      transitions: transitions.data, items: items.data, log: log.data, rules: rules.data, feeds: feeds.data, settings: settings.data![0], conns: conns.data || [], standing: standing.data || [], people: people.data || [], promo: promo.data || [], sent: sent.data || [], watches: watches.data || [],
+      transitions: transitions.data, items: items.data, log: log.data, rules: rules.data, feeds: feeds.data, settings: settings.data![0], conns: conns.data || [], standing: standing.data || [], people: people.data || [], promo: promo.data || [], sent: sent.data || [], watches: watches.data || [], customs: customs.data || [],
       fails: (fails.data || []).reduce((m: Record<string, number>, r: any) => { m[r.item_id] = (m[r.item_id] || 0) + 1; return m; }, {}),
     });
   }, []);
@@ -653,6 +657,35 @@ function Board({ email }: { email: string }) {
                 <div className='row' style={{ gap: 10 }}><button className='btn' disabled={mc === 'Checking…'} onClick={checkModel}>Test connection</button>{mc && <span style={{ fontSize: 14 }} role='status'>{mc}</span>}</div>
                 {spend && <p className='muted' style={{ fontSize: 14 }}>Model spend: {spend}.</p>}
               </div>
+              <div className='box card'><h2 style={{ fontSize: 15 }}>Your agents</h2>
+                <p className='muted' style={{ fontSize: 14 }}>Agents you define. Each has a brief in your words and an engine. Triage sends an item to the agent whose brief fits; every draft still goes through the rule checks, the reviewer and your approval. Zion Voc Rehab and Personal Care items always run on the Azure model, whatever the agent's engine.</p>
+                <span className='muted' style={{ fontSize: 13 }}>{d.customs.filter((a: any) => a.active).length} on · {d.customs.filter((a: any) => !a.active).length} off</span>
+                {d.customs.map((a: any) => (
+                  <div key={a.id} className='box col' style={{ padding: 12, gap: 6 }}>
+                    <div className='row' style={{ justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <span style={{ fontSize: 14 }}><b>{a.name}</b> <span className='muted'>· {a.engine === 'grok' ? 'Grok, live search' : a.engine === 'grok-light' ? 'Grok, lighter' : 'Azure model'} · {a.home_entity || 'any'} · {a.active ? 'on' : 'off'}</span></span>
+                      <div className='row' style={{ gap: 6 }}>
+                        <button className='btn' style={{ fontSize: 13 }} onClick={() => setOpenAgent(openAgent === a.id ? '' : a.id)}>{openAgent === a.id ? 'Close' : 'Edit'}</button>
+                        {isOwner && <button className={'btn ' + (a.active ? 'warn' : 'go')} style={{ fontSize: 13 }} onClick={() => act(supabase.from('actors').update({ active: !a.active }).eq('id', a.id))}>{a.active ? 'Turn off' : 'Turn on'}</button>}
+                      </div>
+                    </div>
+                    {openAgent === a.id && <AgentEditor a={a} entities={d.entities} isOwner={isOwner} save={(patch: any) => act(supabase.from('actors').update(patch).eq('id', a.id))} remove={() => act(supabase.from('actors').delete().eq('id', a.id))} />}
+                  </div>))}
+                {isOwner && <div className='col' style={{ gap: 8 }}>
+                  <span className='lab'>Add an agent</span>
+                  <input className='fld' aria-label='Agent name' value={ca.name} onChange={(e) => setCa({ ...ca, name: e.target.value })} placeholder='Name, for example Deals and acquisitions' />
+                  <textarea className='fld' aria-label='Agent brief' rows={4} value={ca.instructions} onChange={(e) => setCa({ ...ca, instructions: e.target.value })} placeholder='What this agent does, in your words. Paste its instructions from Grok.' />
+                  <div className='row' style={{ gap: 8, alignItems: 'flex-end' }}>
+                    <div className='col' style={{ flex: '1 1 160px' }}><label className='lab' htmlFor='cae'>Engine</label><select id='cae' className='fld' value={ca.engine} onChange={(e) => setCa({ ...ca, engine: e.target.value })}><option value='grok'>Grok, live search (costs most)</option><option value='grok-light'>Grok, lighter, live search</option><option value='azure'>Azure model, no web</option></select></div>
+                    <div className='col' style={{ flex: '1 1 140px' }}><label className='lab' htmlFor='cah'>Belongs to</label><select id='cah' className='fld' value={ca.home_entity} onChange={(e) => setCa({ ...ca, home_entity: e.target.value })}>{d.entities.map((e: any) => <option key={e.key} value={e.key}>{e.label}</option>)}</select></div>
+                    <button className='btn go' disabled={ca.name.trim().length < 2 || ca.instructions.trim().length < 10} onClick={() => { act(supabase.from('actors').insert({ tenant_id: d.tenant.id, name: ca.name.trim() + (/agent$/i.test(ca.name.trim()) ? '' : ' agent'), kind: 'agent', role: 'custom', instructions: ca.instructions.trim(), engine: ca.engine, home_entity: ca.home_entity })); setCa({ ...ca, name: '', instructions: '' }); }}>Add</button>
+                  </div>
+                  <div className='row' style={{ gap: 8, alignItems: 'flex-end' }}>
+                    <div className='col' style={{ flex: '1 1 200px' }}><label className='lab' htmlFor='nee'>Add a business or area to the board</label><input id='nee' className='fld' value={ne} onChange={(e) => setNe(e.target.value)} placeholder='Wasatch Sports Academy' /></div>
+                    <button className='btn' disabled={ne.trim().length < 2} onClick={() => { act(supabase.from('entities').insert({ tenant_id: d.tenant.id, key: ne.trim().slice(0, 40), label: ne.trim().slice(0, 40), sort: 50 })); setNe(''); }}>Add</button>
+                  </div>
+                </div>}
+              </div>
               <div className='box card'><h2 style={{ fontSize: 15 }}>Watch list</h2>
                 <p className='muted' style={{ fontSize: 14 }}>Topics the Research agent looks into with live web and X search: a competitor, a program, a rule, an opportunity. It raises an item in Needs you only when something is new. Public information only; findings are not checked by a person.</p>
                 {d.watches.length === 0 && <span className='muted' style={{ fontSize: 14 }}>Nothing is being watched yet.</span>}
@@ -691,6 +724,22 @@ function Board({ email }: { email: string }) {
         </div>
 
         {selected && <Details key={selected.item_id} item={selected} d={d} color={color} update={update} close={() => setSel('')} authed={authed} reload={load} />}
+      </div>
+    </div>
+  );
+}
+
+function AgentEditor({ a, entities, isOwner, save, remove }: any) {
+  const [v, setV] = useState({ instructions: a.instructions || '', engine: a.engine, home_entity: a.home_entity || 'Executive' });
+  const changed = v.instructions !== (a.instructions || '') || v.engine !== a.engine || v.home_entity !== (a.home_entity || 'Executive');
+  return (
+    <div className='col' style={{ gap: 8 }}>
+      <textarea className='fld' aria-label={'Brief for ' + a.name} rows={6} value={v.instructions} disabled={!isOwner} onChange={(e) => setV({ ...v, instructions: e.target.value })} />
+      <div className='row' style={{ gap: 8, alignItems: 'flex-end' }}>
+        <div className='col' style={{ flex: '1 1 160px' }}><label className='lab'>Engine<select className='fld' value={v.engine} disabled={!isOwner} onChange={(e) => setV({ ...v, engine: e.target.value })}><option value='grok'>Grok, live search (costs most)</option><option value='grok-light'>Grok, lighter, live search</option><option value='azure'>Azure model, no web</option></select></label></div>
+        <div className='col' style={{ flex: '1 1 140px' }}><label className='lab'>Belongs to<select className='fld' value={v.home_entity} disabled={!isOwner} onChange={(e) => setV({ ...v, home_entity: e.target.value })}>{entities.map((e: any) => <option key={e.key} value={e.key}>{e.label}</option>)}</select></label></div>
+        {isOwner && <button className='btn go' disabled={!changed || v.instructions.trim().length < 10} onClick={() => save({ instructions: v.instructions.trim(), engine: v.engine, home_entity: v.home_entity })}>Save</button>}
+        {isOwner && <button className='btn warn' onClick={remove}>Remove</button>}
       </div>
     </div>
   );

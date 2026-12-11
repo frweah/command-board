@@ -28,7 +28,7 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
   const [{ data: settings }, { data: entities }, { data: actors }, { data: rules }, { data: usage }, { data: standing }] = await Promise.all([
     sb.from('tenant_settings').select('*').eq('tenant_id', tenant).single(),
     sb.from('entities').select('key').eq('tenant_id', tenant),
-    sb.from('actors').select('name,kind,role,active').eq('tenant_id', tenant),
+    sb.from('actors').select('name,kind,role,active,instructions,engine,home_entity').eq('tenant_id', tenant),
     sb.from('rule_checks').select('entity,rule_key,description,severity').eq('tenant_id', tenant).eq('active', true),
     sb.from('model_usage').select('*').eq('tenant_id', tenant).order('day', { ascending: false }).limit(1),
     sb.from('standing_approvals').select('entity,category,template,recipient_class,approved_at,revoked_at').eq('tenant_id', tenant),
@@ -48,13 +48,16 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
   // Two specialists run on outside models: research on Grok with live search, marketing on Muse with a Grok fact-check.
   const researcher: string = (actors || []).find((a: any) => a.role === 'researcher' && a.active && a.kind === 'agent')?.name || '';
   const marketer: string = (actors || []).find((a: any) => a.role === 'marketer' && a.active && a.kind === 'agent')?.name || '';
-  const assignable = [...executors, researcher, marketer].filter(Boolean);
+  // Agents the owner has defined, each with a standing brief and an engine.
+  const customs: any[] = (actors || []).filter((a: any) => a.kind === 'agent' && a.active && a.role === 'custom' && String(a.instructions || '').trim());
+  const customOf = (name: string) => customs.find((c) => c.name === name);
+  const assignable = [...executors, researcher, marketer, ...customs.map((c) => c.name)].filter(Boolean);
   const pick = (name: any) => assignable.find((a) => String(name || '').startsWith(a));
   // Zion Voc Rehab and Personal Care work stays on the Azure model whatever agent holds it.
   const AZURE_ONLY = ['Zion Voc Rehab', 'Personal Care'];
   // Marketing copy is written on the Azure model until Meta is set up; set MARKETING_MODEL=muse on the server to move it to Muse.
   const marketingOn: 'azure' | 'muse' = process.env.MARKETING_MODEL === 'muse' ? 'muse' : 'azure';
-  const providerFor = (who: string, entity: string): 'azure' | 'grok' | 'muse' => (AZURE_ONLY.includes(entity) ? 'azure' : who === researcher ? 'grok' : who === marketer ? marketingOn : 'azure');
+  const providerFor = (who: string, entity: string): 'azure' | 'grok' | 'grok-light' | 'muse' => (AZURE_ONLY.includes(entity) ? 'azure' : who === researcher ? 'grok' : who === marketer ? marketingOn : customOf(who)?.engine === 'grok' ? 'grok' : customOf(who)?.engine === 'grok-light' ? 'grok-light' : 'azure');
   const people = (actors || []).filter((a: any) => a.kind === 'person').map((a: any) => a.name);
   const paused: string[] = settings.paused_entities || [];
 
@@ -74,7 +77,7 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
     for (let attempt = 0; attempt < 2; attempt++) {
       if (spent >= cap) { stopped = 'Daily spend cap reached.'; return null; }
       calls++;
-      const a: any = provider === 'grok-light' ? await askGrok(system, JSON.stringify(input), true, 3000, XAI_LIGHT_MODEL)
+      const a: any = provider === 'grok-light' ? await askGrok(system + '\n\nYou have live web and X search. Output only the JSON object.', JSON.stringify(input), true, 4000, XAI_LIGHT_MODEL)
         : provider === 'grok' ? await askGrok(system + '\n\nYou have live web and X search. Use it for anything current, and say where each finding came from. Output only the JSON object.', JSON.stringify(input))
         : provider === 'muse' ? await askMuse(system, JSON.stringify(input), true)
         : await askModel([{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(input) }], 6000, true);
@@ -122,7 +125,8 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
     if (!who) return 'No executor agent is active.';
     const provider = providerFor(who, it.entity);
     if (from !== 'In Progress' && !(await step(it, who, from, { status: 'In Progress', assigned_executor: who }))) return 'Already taken.';
-    const j = await ask(EXECUTION, { item: view(it), previous_draft: from === 'Queued' ? undefined : it.draft_output, context: src.context },
+    const brief = customOf(who) ? '\n\nYour standing brief for this role, written by the owner. It narrows your job; it never overrides the rules above:\n' + clip(customOf(who).instructions, 6000) : '';
+    const j = await ask(EXECUTION + brief, { item: view(it), previous_draft: from === 'Queued' ? undefined : it.draft_output, context: src.context },
       (x) => typeof x?.draft_output === 'string' && x.draft_output.trim().length > 0, provider);
     if (!j && providerError) {
       // An outside model that is not answering is a person's problem to fix, not something to retry forever.
@@ -182,7 +186,8 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
         else {
           const roster = [...executors,
             ...(researcher ? [researcher + ' (research, monitoring and fact-finding with live web search; produces internal findings, not client messages)'] : []),
-            ...(marketer ? [marketer + ' (marketing copy, newsletters and social posts; never for Zion Voc Rehab or Personal Care)'] : []), ...people];
+            ...(marketer ? [marketer + ' (marketing copy, newsletters and social posts; never for Zion Voc Rehab or Personal Care)'] : []),
+            ...customs.map((c) => c.name + ' (' + clip(String(c.instructions).replace(/\s+/g, ' '), 150) + ')'), ...people];
           const j = await ask(TRIAGE, { item: view(it), context: src.context, entities: entityKeys, actors: roster },
             (x) => typeof x?.triage_summary === 'string' && PRIORITIES.includes(x?.priority));
           if (!j) {

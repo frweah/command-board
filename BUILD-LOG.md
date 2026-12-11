@@ -144,3 +144,12 @@ Not done in Phase 1
   Tested in a rolled-back transaction: 5 of 5.
 - He will update the Zion data-handling policy later, with other changes; the Zion mail reader stays on meanwhile
   by his decision.
+- 11 Dec: owner-defined agents (migration 0015). `actors` gains `instructions`, `home_entity`, `engine`; role
+  `custom`; only the owner writes them. Triage is shown each active custom agent with the start of its brief; the
+  brief is appended to the drafting prompt and never overrides its rules. Settings has a "Your agents" card and a
+  way to add a business or area.
+- Francis listed 26 agents he runs in Grok. Three map to agents that already exist (Marketing, Axiom specialist,
+  Zion specialist). The other 23 were added switched off, each with a draft brief written from its name alone, to
+  be replaced with his real Grok instructions. Entities added: Wasatch Sports Academy, Books.
+- Cheaper Grok: watches and fact-checks run on grok-4.3 (`XAI_LIGHT_MODEL`); research stays on grok-4.7.
+  xAI rate corrected to $2/$6 per million tokens. Zero data retention confirmed on.
