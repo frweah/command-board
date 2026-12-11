@@ -21,3 +21,14 @@ Not done in Phase 1
 - Import of open tasks from Command Center.xlsx: the file was not reachable from this session.
 - Phone push notifications (Phase 2). Batch approve and standing approvals (Phase 4).
 - The interface has not been clicked through with a signed-in user.
+
+## 2026-12-11 Phase 2, part 1: agent chain
+
+- Model: Azure OpenAI `gpt-6.2-sol`, deployment `command-board`, Data Zone Standard (US). Server reads three AZURE_OPENAI_* settings.
+- Migration `0003_agents.sql`: `plan` on work items, `tier_floors`, `model_usage`, `agent_step`, `record_usage`. The guard keeps every Phase 1 rule and adds: kill switch stops agent writes, agents cannot lower a tier or go under the floor, agents cannot clear an item with a failed blocking check, two agent revision rounds at most.
+- `lib/agents.ts` runs triage, execution, coded rule checks (`lib/rules.ts`) and reviewer, using the prompts in `lib/prompts.ts` (brief, Agent prompts tab, v1).
+- Runs as the signed-in member through `/api/agents/run`, started by the open board. There is no unattended run yet: that needs a server-side database key and a schedule.
+- No linked record is fetched yet (`context` is empty) and nothing is sent. Rules that need a mailbox, the warrants folder or consent records are recorded as failed with the reason, so those items go to Francis.
+- Captured items keep tier 3, so every one returns to Francis after review. Lowering that is a Phase 4 decision.
+- Known gap: `agent_step` can be called by any signed-in member. Agents hold fewer powers than people, so it grants nothing extra, but the log would name the agent. Restrict it to the server key when one exists.
+- Database test (rolled back): 10 of 10 guard checks passed. Live test: one made-up Zion billing item went capture, triage, draft, review, revision, review, Needs you, with 5 model calls.
