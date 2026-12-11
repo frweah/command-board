@@ -1,0 +1,189 @@
+// Server-only. One pass of the agent chain: triage, execution, coded rule checks, reviewer.
+// The model proposes; this code and the database decide. No step here sends anything outside the board.
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { askModel, RATE } from './model';
+import { runRules, FIXABLE, type Rule } from './rules';
+import { TRIAGE, EXECUTION, REVIEWER } from './prompts';
+
+type Step = { item_id: string; title: string; step: string; result: string };
+const PRIORITIES = ['Critical', 'High', 'Normal', 'Low'];
+const clip = (s: any, n: number) => String(s ?? '').slice(0, n);
+
+export async function runAgents(sb: SupabaseClient, budget = 4) {
+  const steps: Step[] = [];
+  const { data: tenants } = await sb.from('tenants').select('id').limit(1);
+  const tenant = tenants?.[0]?.id;
+  if (!tenant) return { ok: false, message: 'Not a member of any board.', steps, remaining: 0 };
+  const [{ data: settings }, { data: entities }, { data: actors }, { data: rules }, { data: usage }, { data: standing }] = await Promise.all([
+    sb.from('tenant_settings').select('*').eq('tenant_id', tenant).single(),
+    sb.from('entities').select('key').eq('tenant_id', tenant),
+    sb.from('actors').select('name,kind,role,active').eq('tenant_id', tenant),
+    sb.from('rule_checks').select('entity,rule_key,description,severity').eq('tenant_id', tenant).eq('active', true),
+    sb.from('model_usage').select('*').eq('tenant_id', tenant).order('day', { ascending: false }).limit(1),
+    sb.from('standing_approvals').select('entity,category,approved_at,revoked_at').eq('tenant_id', tenant),
+  ]);
+  if (!settings) return { ok: false, message: 'Settings could not be read.', steps, remaining: 0 };
+  if (settings.agents_paused) return { ok: true, message: 'Agents are paused.', paused: true, steps, remaining: 0 };
+
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Denver' }).format(new Date());
+  const u = usage?.[0]?.day === today ? usage[0] : { input_tokens: 0, output_tokens: 0 };
+  let spent = (Number(u.input_tokens) * RATE.input + Number(u.output_tokens) * RATE.output) / 1e6;
+  const cap = Number(settings.daily_spend_cap_usd);
+
+  const entityKeys = (entities || []).map((e: any) => e.key);
+  const agentNames = (actors || []).filter((a: any) => a.kind === 'agent' && a.active).map((a: any) => a.name);
+  const executors = (actors || []).filter((a: any) => a.kind === 'agent' && a.active && a.role === 'executor').map((a: any) => a.name);
+  const triager = (actors || []).find((a: any) => a.role === 'triage' && a.active)?.name;
+  const people = (actors || []).filter((a: any) => a.kind === 'person').map((a: any) => a.name);
+  const paused: string[] = settings.paused_entities || [];
+
+  const { data: items } = await sb.from('work_items').select('*').eq('tenant_id', tenant)
+    .in('status', ['Pending Review', 'Needs Revision', 'In Progress', 'Queued', 'Ingested']).order('created_at').limit(50);
+  const rank = (i: any) => PRIORITIES.indexOf(i.priority);
+  const todo = (items || []).filter((i: any) => !paused.includes(i.entity)).sort((a: any, b: any) => rank(a) - rank(b));
+
+  let calls = 0;
+  let stopped = '';
+  // One JSON answer from the model, retried once if it is not valid JSON. Usage is recorded either way.
+  const ask = async (system: string, input: any, check: (j: any) => boolean) => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (spent >= cap) { stopped = 'Daily spend cap reached.'; return null; }
+      calls++;
+      const a = await askModel([{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(input) }], 6000, true);
+      if (a.inTok || a.outTok) {
+        spent += (a.inTok * RATE.input + a.outTok * RATE.output) / 1e6;
+        await sb.rpc('record_usage', { p_tenant: tenant, p_in: a.inTok, p_out: a.outTok });
+      }
+      if (!a.ok) { if (a.status === 429 || a.status === 0) { stopped = a.text; return null; } continue; }
+      try { const j = JSON.parse(a.text); if (check(j)) return j; } catch { /* retry */ }
+    }
+    return null;
+  };
+  const step = async (it: any, actor: string, from: string, patch: any, checks: any[] | null = null) => {
+    const { data, error } = await sb.rpc('agent_step', { p_item: it.item_id, p_actor: actor, p_from: from, p_patch: patch, p_checks: checks });
+    if (error) throw new Error(error.message);
+    return data === true;
+  };
+  // What a model sees of an item. payload_ref stays a pointer: nothing is fetched from it yet.
+  const view = (it: any) => ({
+    title: it.title, summary: it.summary, entity: it.entity, category: it.category, priority: it.priority, tier: it.tier,
+    source: it.source_agent, source_note: it.source_note, status: it.status, review_notes: it.review_notes,
+    proposed_action: it.plan?.proposed_action, missing_info: it.plan?.missing_info,
+  });
+  const noContext = 'No linked record is connected yet. Work only from item.';
+
+  const draft = async (it: any, from: 'Queued' | 'Needs Revision' | 'In Progress') => {
+    const who = executors.includes(it.assigned_executor) ? it.assigned_executor : executors[0];
+    if (!who) return 'No executor agent is active.';
+    if (from !== 'In Progress' && !(await step(it, who, from, { status: 'In Progress', assigned_executor: who }))) return 'Already taken.';
+    const j = await ask(EXECUTION, { item: view(it), previous_draft: from === 'Queued' ? undefined : it.draft_output, context: noContext },
+      (x) => typeof x?.draft_output === 'string' && x.draft_output.trim().length > 0);
+    if (!j) return stopped || 'The drafting agent gave no usable draft. It will be tried again.';
+    const channel = clip(j.proposed_action?.channel, 20).toLowerCase();
+    const external = it.external || j.proposed_action?.sends_outside === true || channel === 'email' || channel === 'sms';
+    const text = clip(j.draft_output, 20000);
+    const results = runRules((rules || []) as Rule[], { entity: it.entity, category: it.category, external, channel, draft: text });
+    await step(it, who, 'In Progress', {
+      status: 'Pending Review', draft_output: text, external,
+      plan: { execution: { recipient_or_target: clip(j.proposed_action?.recipient_or_target, 200), channel, notes: clip(j.execution_notes, 2000) } },
+    }, results.map(({ fixable, ...r }) => r));
+    return 'Drafted. Rule checks: ' + results.filter((r) => r.passed).length + ' passed, ' + results.filter((r) => !r.passed).length + ' failed.';
+  };
+
+  for (const it of todo) {
+    if (calls >= budget || stopped) break;
+    let result = '';
+    try {
+      if (it.status === 'Ingested') {
+        if (!triager) { result = 'No triage agent is active.'; }
+        else {
+          const j = await ask(TRIAGE, { item: view(it), context: noContext, entities: entityKeys, actors: [...executors, ...people] },
+            (x) => typeof x?.triage_summary === 'string' && PRIORITIES.includes(x?.priority));
+          if (!j) {
+            if (stopped) result = stopped;
+            else { await step(it, triager, 'Ingested', { status: 'Escalated to Founder', summary: 'Triage could not classify this item. It needs your eyes.' }); result = 'Could not be classified: sent to you.'; }
+          } else {
+            const entity = entityKeys.includes(j.entity) ? j.entity : (entityKeys.includes('Other') ? 'Other' : it.entity);
+            const toFounder = j.next_status === 'Escalated to Founder' || people.includes(j.assigned_executor);
+            const executor = executors.includes(j.assigned_executor) ? j.assigned_executor : executors[0];
+            await step(it, triager, 'Ingested', {
+              entity, category: clip(j.category || it.category, 60), priority: j.priority,
+              tier: [1, 2, 3].includes(j.proposed_tier) ? j.proposed_tier : 3,
+              summary: clip(j.triage_summary, 600),
+              assigned_executor: toFounder ? undefined : executor,
+              status: toFounder || !executor ? 'Escalated to Founder' : 'Queued',
+              plan: {
+                proposed_action: j.proposed_action || null,
+                missing_info: Array.isArray(j.missing_info) ? j.missing_info.slice(0, 10).map((s: any) => clip(s, 200)) : [],
+                compliance_flags: Array.isArray(j.compliance_flags) ? j.compliance_flags.slice(0, 10).map((s: any) => clip(s, 200)) : [],
+              },
+            });
+            result = toFounder ? 'Triaged: a decision for you.' : 'Triaged to ' + entity + ', assigned to ' + executor + '.';
+          }
+        }
+      } else if (it.status === 'Queued') {
+        if (!agentNames.includes(it.assigned_executor) && it.assigned_executor !== 'Unassigned') continue; // assigned to a person
+        result = await draft(it, 'Queued');
+      } else if (it.status === 'Needs Revision') {
+        result = await draft(it, 'Needs Revision');
+      } else if (it.status === 'In Progress') {
+        // Recovery: an agent took the item and no draft landed.
+        if (!agentNames.includes(it.assigned_executor) || Date.now() - new Date(it.updated_at).getTime() < 120000) continue;
+        result = await draft(it, 'In Progress');
+      } else if (it.status === 'Pending Review') {
+        if (!agentNames.includes(it.reviewer_agent)) continue;
+        const { data: cr } = await sb.from('check_results').select('rule_key,description,passed,detail,severity').eq('item_id', it.item_id).eq('superseded', false);
+        const failed = (cr || []).filter((c: any) => !c.passed && c.severity === 'block');
+        const fixable = failed.filter((c: any) => FIXABLE.has(c.rule_key));
+        const needPerson = failed.filter((c: any) => !FIXABLE.has(c.rule_key));
+        const markers = (String(it.draft_output || '').match(/\[VERIFY:[^\]]*\]/gi) || []).map((m) => 'Open in the draft, to be supplied by the founder: ' + m);
+        const j = await ask(REVIEWER, {
+          item: { ...view(it), draft_output: it.draft_output, missing_info: [...(it.plan?.missing_info || []), ...markers] },
+          context: noContext,
+          // The reviewer sees the checks a redraft can change. Checks only a person can settle are decided by code below.
+          rule_results: (cr || []).filter((c: any) => c.passed || FIXABLE.has(c.rule_key)),
+        }, (x) => x?.verdict === 'pass' || x?.verdict === 'needs_revision');
+        if (!j) { result = stopped || 'The reviewer gave no usable verdict. It will be tried again.'; }
+        else {
+          const notes = clip(j.review_notes, 3000);
+          const findings = Array.isArray(j.findings) ? j.findings.slice(0, 12) : [];
+          const revise = j.verdict === 'needs_revision' || fixable.length > 0;
+          if (revise) {
+            const { count } = await sb.from('agent_audit_log').select('id', { count: 'exact', head: true })
+              .eq('item_id', it.item_id).eq('action', 'status_change').eq('to_status', 'Needs Revision').eq('actor_kind', 'agent');
+            const round = (count || 0) + 1;
+            const body = [notes, ...fixable.map((c: any) => 'Rule check failed: ' + c.description + (c.detail ? ' (' + c.detail + ')' : ''))].filter(Boolean).join('\n');
+            if (round > 2) {
+              await step(it, it.reviewer_agent, 'Pending Review', { status: 'Escalated to Founder', review_notes: 'Two revision rounds were used and the reviewer still has findings:\n' + body, plan: { review: { verdict: 'needs_revision', findings } } });
+              result = 'Still not right after two rounds: sent to you.';
+            } else {
+              await step(it, it.reviewer_agent, 'Pending Review', { status: 'Needs Revision', review_notes: 'Round ' + round + ': ' + body, plan: { review: { verdict: 'needs_revision', findings } } });
+              result = 'Sent back for revision, round ' + round + '.';
+            }
+          } else {
+            const plan = { review: { verdict: 'pass', findings } };
+            const hasStanding = (standing || []).some((s: any) => s.entity === it.entity && s.category === it.category && s.approved_at && !s.revoked_at);
+            if (needPerson.length) {
+              await step(it, it.reviewer_agent, 'Pending Review', { status: 'Escalated to Founder', plan,
+                review_notes: 'Reviewer passed the draft. You need to settle:\n' + needPerson.map((c: any) => '- ' + c.description + (c.detail ? ' (' + c.detail + ')' : '')).join('\n') + (notes ? '\nReviewer: ' + notes : '') });
+              result = 'Passed review; rule checks need you.';
+            } else if (it.tier === 3 || (it.tier === 2 && !hasStanding)) {
+              await step(it, it.reviewer_agent, 'Pending Review', { status: 'Escalated to Founder', review_notes: 'Reviewer passed the draft. ' + notes, plan });
+              result = 'Passed review; waiting on your approval.';
+            } else {
+              await step(it, it.reviewer_agent, 'Pending Review', { status: it.tier === 2 ? 'Approved' : 'Completed', review_notes: 'Reviewer passed the draft. ' + notes, plan });
+              result = it.tier === 2 ? 'Approved under a standing approval.' : 'Completed.';
+            }
+          }
+        }
+      }
+    } catch (e: any) {
+      result = 'Stopped: ' + clip(e?.message, 200);
+    }
+    if (result) steps.push({ item_id: it.item_id, title: clip(it.title, 80), step: it.status, result });
+  }
+
+  const { count: remaining } = await sb.from('work_items').select('item_id', { count: 'exact', head: true }).eq('tenant_id', tenant)
+    .in('status', ['Pending Review', 'Needs Revision', 'Queued', 'Ingested']);
+  return { ok: true, message: stopped || '', steps, remaining: stopped ? 0 : remaining || 0, spentToday: Math.round(spent * 10000) / 10000, cap };
+}

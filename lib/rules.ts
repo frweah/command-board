@@ -1,0 +1,54 @@
+// Coded rule checks. Plain code, no model: this is the layer that does not share the model's blind spots.
+// A check that code cannot confirm yet is recorded as failed, with the reason, so a person decides.
+export type Rule = { entity: string; rule_key: string; description: string; severity: 'block' | 'flag' };
+export type Result = { rule_key: string; description: string; passed: boolean; detail: string | null; severity: string; fixable: boolean };
+type Ctx = { entity: string; category: string; external: boolean; channel: string; draft: string };
+
+const UNCONFIRMED = 'Cannot be confirmed by code yet: ';
+const digits = (s: string) => s.replace(/\D/g, '');
+function luhn(n: string) {
+  let sum = 0, alt = false;
+  for (let i = n.length - 1; i >= 0; i--) { let d = +n[i]; if (alt) { d *= 2; if (d > 9) d -= 9; } sum += d; alt = !alt; }
+  return sum % 10 === 0;
+}
+const hasCard = (t: string) => (t.match(/\b(?:\d[ -]?){13,19}\b/g) || []).some((m) => { const d = digits(m); return d.length >= 13 && d.length <= 19 && luhn(d); });
+const hasSsn = (t: string) => /\b\d{3}-\d{2}-\d{4}\b/.test(t) || /\b(?:ssn|social security)\D{0,20}\d{9}\b/i.test(t);
+const RATE_TERMS = /(\d+(\.\d+)?\s?%|\bAPR\b|interest rate|monthly payment|pre-?approv|pre-?qualif|you (?:are|will be) (?:eligible|approved)|\b\d{2}-year (?:fixed|loan|term)|down payment of)/i;
+const HEALTH = /\b(diagnos\w*|medication\w*|prescri\w*|dementia|diabet\w*|seizure\w*|incontinen\w*|wound\w*|catheter\w*|hospice|mental health|disabilit\w*|ICD-?10|symptom\w*)\b/i;
+const PAYMENT_FOLLOWUP = /(payment|billing|invoice|warrant|usor|authorization)/i;
+
+// Returns null when a rule does not apply to this item.
+function run(key: string, c: Ctx): { passed: boolean; detail: string | null; fixable: boolean } | null {
+  const t = c.draft || '';
+  switch (key) {
+    case 'no_verify_marker': return /\[VERIFY:/i.test(t) ? { passed: false, detail: 'The draft still has a [VERIFY: ...] marker.', fixable: false } : { passed: true, detail: null, fixable: true };
+    case 'no_card_numbers': return hasCard(t) ? { passed: false, detail: 'A card number appears in the draft.', fixable: true } : { passed: true, detail: null, fixable: true };
+    case 'no_ssn_return_data': return hasSsn(t) ? { passed: false, detail: 'A Social Security number appears in the draft.', fixable: true } : { passed: true, detail: null, fixable: true };
+    case 'no_rate_terms': { const m = t.match(RATE_TERMS); return m ? { passed: false, detail: 'Rate, payment, term or eligibility wording found: "' + m[0].slice(0, 40) + '".', fixable: true } : { passed: true, detail: null, fixable: true }; }
+    case 'no_health_detail': { const m = t.match(HEALTH); return m ? { passed: false, detail: 'Health wording found: "' + m[0].slice(0, 40) + '".', fixable: true } : { passed: true, detail: null, fixable: true }; }
+    case 'nmls_disclosure': if (!c.external) return null; return /NMLS/i.test(t) ? { passed: true, detail: null, fixable: true } : { passed: false, detail: 'The NMLS and sponsor disclosure line is missing.', fixable: true };
+    case 'zion_sender': if (!c.external) return null; return { passed: false, detail: UNCONFIRMED + 'no Zion mailbox is connected for sending.', fixable: false };
+    case 'warrants_check': if (!c.external || !PAYMENT_FOLLOWUP.test(c.category + ' ' + t)) return null; return { passed: false, detail: UNCONFIRMED + 'the warrants folder is not connected. Check it before this goes out.', fixable: false };
+    case 'counselor_copied': if (!c.external) return null; return { passed: false, detail: UNCONFIRMED + 'there is no recipient list until a mailbox is connected.', fixable: false };
+    case 'licensed_signoff': if (!c.external) return null; return { passed: false, detail: 'Needs sign-off by the license holder.', fixable: false };
+    case 'report_consent': if (!/\b(MVR|CLUE|driver report|claims report)\b/i.test(t)) return null; return { passed: false, detail: UNCONFIRMED + 'report consent is not recorded anywhere the board can read.', fixable: false };
+    case 'consent_covers_use': if (!c.external) return null; return { passed: false, detail: UNCONFIRMED + 'client consent records are not connected.', fixable: false };
+    case 'channel_consent': if (!c.external) return null; return { passed: false, detail: UNCONFIRMED + 'consent records are not connected.', fixable: false };
+    case 'texting_hours': if (!c.external || c.channel !== 'sms') return null; return { passed: false, detail: UNCONFIRMED + 'texting is not connected.', fixable: false };
+    default: return { passed: false, detail: UNCONFIRMED + 'no code exists for this rule.', fixable: false };
+  }
+}
+
+export function runRules(rules: Rule[], c: Ctx): Result[] {
+  const out: Result[] = [];
+  for (const r of rules) {
+    if (r.entity !== 'All' && r.entity !== c.entity) continue;
+    const x = run(r.rule_key, c);
+    if (!x) continue;
+    out.push({ rule_key: r.rule_key, description: r.description, severity: r.severity, ...x });
+  }
+  return out;
+}
+
+// Failures a redraft can fix. Anything else that fails needs a person.
+export const FIXABLE = new Set(['no_card_numbers', 'no_ssn_return_data', 'no_rate_terms', 'no_health_detail', 'nmls_disclosure']);

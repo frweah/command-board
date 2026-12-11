@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 
 type Item = any;
@@ -93,6 +93,8 @@ function Board({ email }: { email: string }) {
   const [sel, setSel] = useState<string>('');
   const [cap, setCap] = useState('');
   const [mc, setMc] = useState('');
+  const [agentNote, setAgentNote] = useState('');
+  const [spend, setSpend] = useState('');
   const [q, setQ] = useState('');
   const [fActor, setFActor] = useState('All');
 
@@ -117,6 +119,27 @@ function Board({ email }: { email: string }) {
     });
   }, []);
   useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); }, [load]);
+
+  // Agents work as soon as something is waiting on them, while the board is open. One pass at a time.
+  const running = useRef(false);
+  const waiting = d && !d.settings?.agents_paused ? d.items.filter((i: any) => ['Ingested', 'Queued', 'Pending Review', 'Needs Revision'].includes(i.status) && !(d.settings.paused_entities || []).includes(i.entity) && !(i.status === 'Queued' && d.actors.some((a: any) => a.name === i.assigned_executor && a.kind === 'person'))).length : 0;
+  useEffect(() => {
+    if (!waiting || running.current || agentNote.startsWith('Agents stopped')) return;
+    running.current = true;
+    setAgentNote('Agents working on ' + waiting + (waiting === 1 ? ' item…' : ' items…'));
+    (async () => {
+      try {
+        const { data } = await supabase.auth.getSession();
+        const res = await fetch('/api/agents/run', { method: 'POST', headers: { authorization: 'Bearer ' + (data.session?.access_token || '') } });
+        const j = await res.json();
+        if (typeof j.spentToday === 'number') setSpend('$' + j.spentToday.toFixed(2) + ' of $' + Number(j.cap).toFixed(2) + ' today');
+        const made = (j.steps || []).length;
+        setAgentNote(!j.ok || j.message ? 'Agents stopped: ' + (j.message || 'the run failed') : made ? '' : 'Agents stopped: no step could be taken. Open the item to see why.');
+      } catch { setAgentNote('Agents stopped: the run could not start.'); }
+      running.current = false;
+      await load();
+    })();
+  }, [waiting, agentNote, load]);
 
   const act = async (p: PromiseLike<{ error: any }>) => {
     setErr('');
@@ -216,6 +239,7 @@ function Board({ email }: { email: string }) {
       </div>
 
       {err && <p className='err' role='alert'>{err}</p>}
+      {agentNote && <p className='muted' role='status' style={{ fontSize: 14 }}>{agentNote}{agentNote.startsWith('Agents stopped') && <> <button className='btn' style={{ fontSize: 13, padding: '0 10px' }} onClick={() => setAgentNote('')}>Try again</button></>}</p>}
 
       <div className='row'>
         {Object.keys(GROUPS).map((g) => (
@@ -391,6 +415,7 @@ function Board({ email }: { email: string }) {
               <div className='box card'><h2 style={{ fontSize: 15 }}>AI model</h2>
                 <p className='muted' style={{ fontSize: 14 }}>Checks that the board can reach the model with the key saved on the server.</p>
                 <div className='row' style={{ gap: 10 }}><button className='btn' disabled={mc === 'Checking…'} onClick={checkModel}>Test connection</button>{mc && <span style={{ fontSize: 14 }} role='status'>{mc}</span>}</div>
+                {spend && <p className='muted' style={{ fontSize: 14 }}>Model spend: {spend}.</p>}
               </div>
             </>
           )}
@@ -409,7 +434,7 @@ function Details({ item, d, color, update, close }: any) {
   const [moveTo, setMoveTo] = useState('');
   const [checks, setChecks] = useState<any[]>([]);
   useEffect(() => {
-    supabase.from('check_results').select('*').eq('item_id', item.item_id).order('id').then(({ data }) => setChecks(data || []));
+    supabase.from('check_results').select('*').eq('item_id', item.item_id).eq('superseded', false).order('id').then(({ data }) => setChecks(data || []));
   }, [item.item_id, item.updated_at]);
   const edited = draft !== (item.draft_output || '');
   const history = d.log.filter((l: any) => l.item_id === item.item_id);
@@ -460,6 +485,12 @@ function Details({ item, d, color, update, close }: any) {
             <button className='btn' disabled={assignee === item.assigned_executor} onClick={() => update(item.item_id, { assigned_executor: assignee })}>Assign</button>
           </div>
         </div>
+        {item.summary && <div className='col'><span className='lab'>Triage summary</span><span style={{ fontSize: 14, lineHeight: 1.45 }}>{item.summary}</span></div>}
+        {(item.plan?.missing_info?.length > 0 || item.plan?.compliance_flags?.length > 0) && (
+          <div className='col'><span className='lab'>Missing or flagged</span>
+            {[...(item.plan.missing_info || []).map((m: string) => 'Missing: ' + m), ...(item.plan.compliance_flags || []).map((m: string) => 'Flag: ' + m)].map((m: string, i: number) => <span key={i} style={{ fontSize: 14, lineHeight: 1.45 }}>{m}</span>)}</div>
+        )}
+        {item.plan?.execution?.channel && <div className='col'><span className='lab'>Proposed delivery</span><span style={{ fontSize: 14 }}>{item.plan.execution.channel}{item.plan.execution.recipient_or_target ? ' to ' + item.plan.execution.recipient_or_target : ''}. Nothing is sent from the board yet.</span></div>}
         {(item.source_note || item.payload_ref) && (
           <div className='col'><span className='lab'>Where it came from</span>
             <span style={{ fontSize: 14, lineHeight: 1.45 }}>{item.source_note}{item.payload_ref ? ' Record: ' + item.payload_ref : ''}</span></div>
@@ -477,7 +508,7 @@ function Details({ item, d, color, update, close }: any) {
           {checks.length === 0 && <span className='muted'>No rule checks have run on this item.</span>}
           {checks.map((c) => <div key={c.id} className='check'><b style={{ color: c.passed ? '#067647' : '#B42318' }}>{c.passed ? 'Passed' : 'Failed'}</b><span>{c.description}{c.detail ? ' (' + c.detail + ')' : ''}</span></div>)}
         </div>
-        {item.review_notes && <div className='col'><span className='lab'>Reviewer note</span><span style={{ fontSize: 14, lineHeight: 1.45 }}>{item.review_notes}</span></div>}
+        {item.review_notes && <div className='col'><span className='lab'>Reviewer note</span><span style={{ fontSize: 14, lineHeight: 1.45, whiteSpace: 'pre-wrap' }}>{item.review_notes}</span></div>}
         <div className='col' style={{ gap: 6 }}>
           <span className='lab'>History</span>
           {history.map((h: any) => <div key={h.id} className='hist'><span>{when(h.created_at)}</span><span><b>{h.actor}</b> · {h.action === 'status_change' ? h.from_status + ' to ' + h.to_status : h.action.replace('_', ' ')}{h.note && h.action !== 'captured' && h.action !== 'ingested' ? ': ' + h.note : ''}</span></div>)}
