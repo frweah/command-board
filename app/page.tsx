@@ -1,0 +1,499 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { supabase } from '@/lib/supabase';
+
+type Item = any;
+
+const GROUPS: Record<string, { label: string; color: string }> = {
+  needs_you: { label: 'Needs you', color: '#B42318' },
+  with_agents: { label: 'With agents', color: '#175CD3' },
+  in_review: { label: 'In review', color: '#6941C6' },
+  cleared: { label: 'Cleared', color: '#067647' },
+};
+const STATUS_COLOR: Record<string, string> = {
+  Ingested: '#667085', Queued: '#475467', 'In Progress': '#175CD3', 'Pending Review': '#6941C6',
+  'Needs Revision': '#C4320A', Approved: '#067647', Completed: '#344054', 'Escalated to Founder': '#B42318',
+};
+const PRIORITIES = ['Critical', 'High', 'Normal', 'Low'];
+
+function age(iso: string) {
+  const m = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (m < 1) return 'now';
+  if (m < 60) return m + ' min';
+  if (m < 1440) return Math.round(m / 60) + ' h';
+  return Math.round(m / 1440) + ' d';
+}
+function when(iso: string) {
+  return new Date(iso).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+
+export default function Page() {
+  const [session, setSession] = useState<any>(undefined);
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => setSession(data.session));
+    const { data } = supabase.auth.onAuthStateChange((_e, s) => setSession(s));
+    return () => data.subscription.unsubscribe();
+  }, []);
+  if (session === undefined) return <div className='wrap muted'>Loading…</div>;
+  if (!session) return <Login />;
+  return <Board email={session.user.email} />;
+}
+
+function Login() {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  const run = async (fn: () => Promise<{ error: any }>, ok: string) => {
+    setBusy(true); setMsg('');
+    const { error } = await fn();
+    setMsg(error ? error.message : ok);
+    setBusy(false);
+  };
+  const here = typeof window === 'undefined' ? undefined : window.location.origin;
+  return (
+    <div className='login box'>
+      <h1 style={{ fontSize: 24 }}>Command Board</h1>
+      <p className='muted'>Sign in with an address that has been added as a member.</p>
+      <button className='btn dark' disabled={busy}
+        onClick={() => run(() => supabase.auth.signInWithOAuth({ provider: 'azure', options: { scopes: 'email', redirectTo: here } }), '')}>
+        Sign in with Microsoft
+      </button>
+      <p className='note'>Microsoft sign-in works once it is switched on in Supabase. Until then, use email below.</p>
+      <div className='col'>
+        <label className='lab' htmlFor='em'>Email</label>
+        <input id='em' className='fld' type='email' value={email} onChange={(e) => setEmail(e.target.value)} />
+      </div>
+      <div className='col'>
+        <label className='lab' htmlFor='pw'>Password</label>
+        <input id='pw' className='fld' type='password' value={password} onChange={(e) => setPassword(e.target.value)} />
+      </div>
+      <div className='row'>
+        <button className='btn go' disabled={busy || !email || !password}
+          onClick={() => run(() => supabase.auth.signInWithPassword({ email, password }), '')}>Sign in</button>
+        <button className='btn' disabled={busy || !email || password.length < 10}
+          onClick={() => run(() => supabase.auth.signUp({ email, password, options: { emailRedirectTo: here } }),
+            'Check your email and open the confirmation link, then sign in here.')}>Create password</button>
+      </div>
+      <p className='note'>A new password needs at least 10 characters.</p>
+      {msg && <p className='err' role='status'>{msg}</p>}
+    </div>
+  );
+}
+
+function Board({ email }: { email: string }) {
+  const [d, setD] = useState<any>(null);
+  const [err, setErr] = useState('');
+  const [view, setView] = useState('needs');
+  const [mode, setMode] = useState('pipeline');
+  const [fEntity, setFEntity] = useState('All');
+  const [fStatus, setFStatus] = useState('All');
+  const [fPriority, setFPriority] = useState('All');
+  const [sel, setSel] = useState<string>('');
+  const [cap, setCap] = useState('');
+  const [q, setQ] = useState('');
+  const [fActor, setFActor] = useState('All');
+
+  const load = useCallback(async () => {
+    const [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings] = await Promise.all([
+      supabase.from('tenants').select('*').limit(1),
+      supabase.from('entities').select('*').eq('active', true).order('sort'),
+      supabase.from('actors').select('*').eq('active', true).order('name'),
+      supabase.from('statuses').select('*').order('sort'),
+      supabase.from('status_transitions').select('*'),
+      supabase.from('work_items').select('*').order('updated_at', { ascending: false }).limit(1000),
+      supabase.from('agent_audit_log').select('*').order('id', { ascending: false }).limit(500),
+      supabase.from('rule_checks').select('*').order('entity'),
+      supabase.from('feeds').select('*').order('name'),
+      supabase.from('tenant_settings').select('*').limit(1),
+    ]);
+    const bad = [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings].find((r) => r.error);
+    if (bad) { setErr(bad.error!.message); return; }
+    setD({
+      tenant: tenants.data![0], entities: entities.data, actors: actors.data, statuses: statuses.data,
+      transitions: transitions.data, items: items.data, log: log.data, rules: rules.data, feeds: feeds.data, settings: settings.data![0],
+    });
+  }, []);
+  useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); }, [load]);
+
+  const act = async (p: PromiseLike<{ error: any }>) => {
+    setErr('');
+    const { error } = await p;
+    if (error) setErr(error.message);
+    await load();
+  };
+
+  const derived = useMemo(() => {
+    if (!d?.tenant) return null;
+    const grpOf: Record<string, string> = {};
+    d.statuses.forEach((s: any) => { grpOf[s.key] = s.grp; });
+    const color: Record<string, string> = {};
+    d.entities.forEach((e: any) => { color[e.key] = e.color; });
+    const n = (list: Item[], f: (i: Item) => boolean) => list.filter(f).length;
+    const inSet = (st: string) => fStatus === 'All' || (GROUPS[fStatus] ? grpOf[st] === fStatus : st === fStatus);
+    const byEP = d.items.filter((i: Item) => (fEntity === 'All' || i.entity === fEntity) && (fPriority === 'All' || i.priority === fPriority));
+    const rows = byEP.filter((i: Item) => inSet(i.status));
+    const needs = byEP.filter((i: Item) => i.status === 'Escalated to Founder');
+    const itemById: Record<string, Item> = {};
+    d.items.forEach((i: Item) => { itemById[i.item_id] = i; });
+    return { grpOf, color, n, inSet, rows, needs, itemById };
+  }, [d, fEntity, fStatus, fPriority]);
+
+  if (err && !d) return <div className='wrap'><p className='err'>{err}</p><button className='btn' onClick={() => supabase.auth.signOut()}>Sign out</button></div>;
+  if (!d) return <div className='wrap muted'>Loading…</div>;
+  if (!d.tenant || !derived) {
+    return (
+      <div className='login box'>
+        <h1 style={{ fontSize: 22 }}>No board for this address</h1>
+        <p className='muted'>{email} is signed in but is not a member of any board.</p>
+        <button className='btn' onClick={() => supabase.auth.signOut()}>Sign out</button>
+      </div>
+    );
+  }
+  const { grpOf, color, n, rows, needs, itemById } = derived;
+  const all: Item[] = d.items;
+  const selected: Item | undefined = sel ? itemById[sel] : undefined;
+  const staleMs = d.settings.stale_after_minutes * 60000;
+  const stale = all.filter((i) => i.status === 'Escalated to Founder' && Date.now() - new Date(i.updated_at).getTime() > staleMs);
+
+  const kpiSub: Record<string, string> = {
+    needs_you: n(all, (i) => i.status === 'Escalated to Founder' && (i.priority === 'High' || i.priority === 'Critical')) + ' high priority · your sign-off only',
+    with_agents: n(all, (i) => i.status === 'In Progress') + ' in progress · ' + n(all, (i) => i.status === 'Queued') + ' queued · ' + n(all, (i) => i.status === 'Ingested') + ' ingested',
+    in_review: n(all, (i) => i.status === 'Pending Review') + ' pending review · ' + n(all, (i) => i.status === 'Needs Revision') + ' needs revision',
+    cleared: n(all, (i) => i.status === 'Approved') + ' approved · ' + n(all, (i) => i.status === 'Completed') + ' completed',
+  };
+  const capture = () => {
+    const title = cap.trim();
+    if (!title) return;
+    setCap('');
+    act(supabase.from('work_items').insert({ tenant_id: d.tenant.id, entity: 'Executive', category: 'Captured', title, source_agent: 'You', source_note: 'Typed into the capture box.' }));
+  };
+  const update = (id: string, patch: any) => act(supabase.from('work_items').update(patch).eq('item_id', id));
+
+  const ql = q.trim().toLowerCase();
+  const logRows = d.log.filter((l: any) => {
+    const it = l.item_id ? itemById[l.item_id] : null;
+    const kind = l.actor_kind === 'person' ? 'You' : l.actor_kind === 'rules' ? 'Rules' : 'Agent';
+    if (fActor !== 'All' && kind !== fActor) return false;
+    if (fEntity !== 'All' && it?.entity !== fEntity) return false;
+    if (!ql) return true;
+    return [it?.title, l.actor, l.action, l.note, l.from_status, l.to_status, it?.entity].join(' ').toLowerCase().includes(ql);
+  });
+  const logChange = (l: any) => l.action === 'status_change' ? l.from_status + ' to ' + l.to_status : l.action.replace('_', ' ');
+
+  const Ent = ({ k }: { k: string }) => <span className='ent'><span className='dot' style={{ background: color[k] || '#475467' }} aria-hidden='true' />{k}</span>;
+
+  return (
+    <div className='wrap'>
+      <div className='row between'>
+        <div className='col' style={{ gap: 6 }}>
+          <div className='row' style={{ alignItems: 'center', gap: 10 }}>
+            <h1 style={{ fontSize: 28, letterSpacing: '-0.01em' }}>Command Board</h1>
+            {d.settings.agents_paused && <span className='tag' style={{ color: '#B42318', borderColor: '#B42318' }}>All agents paused</span>}
+          </div>
+          <p className='muted' style={{ fontSize: 14 }}>One queue across every entity. Agents draft, rules and a reviewer check, you approve anything that leaves the building.</p>
+        </div>
+        <div className='col' style={{ flex: '1 1 380px', maxWidth: 520, gap: 6 }}>
+          <label className='lab' htmlFor='cap'>Capture a thought or task, any time</label>
+          <div className='row' style={{ gap: 8, flexWrap: 'nowrap' }}>
+            <input id='cap' className='fld' style={{ flex: 1, minWidth: 0 }} value={cap} placeholder='Type it here. It lands on the board at once.'
+              onChange={(e) => setCap(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') capture(); }} />
+            <button className='btn dark' onClick={capture}>Add</button>
+          </div>
+        </div>
+      </div>
+
+      {err && <p className='err' role='alert'>{err}</p>}
+
+      <div className='row'>
+        {Object.keys(GROUPS).map((g) => (
+          <button key={g} className={'kpi' + (fStatus === g ? ' on' : '')} aria-pressed={fStatus === g}
+            onClick={() => { if (fStatus === g) setFStatus('All'); else { setFStatus(g); setView(g === 'needs_you' ? 'needs' : 'board'); if (g !== 'needs_you') setMode('table'); } }}>
+            <span style={{ fontSize: 12, fontWeight: 600, color: GROUPS[g].color }}>{GROUPS[g].label}</span>
+            <b>{n(all, (i) => grpOf[i.status] === g)}</b>
+            <small>{kpiSub[g]}</small>
+          </button>
+        ))}
+      </div>
+
+      <div className='row between bar'>
+        <div className='row' style={{ gap: 8 }}>
+          {[['day', 'Executive Day'], ['needs', 'Needs you'], ['board', 'Board'], ['log', 'Activity log'], ['settings', 'Settings']].map(([id, label]) => (
+            <button key={id} className={'btn line' + (view === id ? ' on' : '')} onClick={() => setView(id)}>{label}</button>
+          ))}
+        </div>
+        <div className='row' style={{ gap: 10, alignItems: 'flex-end' }}>
+          <div className='col'><label className='lab' htmlFor='fe'>Entity</label>
+            <select id='fe' className='fld' value={fEntity} onChange={(e) => setFEntity(e.target.value)}>
+              <option value='All'>All entities</option>
+              {d.entities.map((e: any) => <option key={e.key} value={e.key}>{e.label}</option>)}
+            </select></div>
+          <div className='col'><label className='lab' htmlFor='fs'>Status</label>
+            <select id='fs' className='fld' value={fStatus} onChange={(e) => setFStatus(e.target.value)}>
+              <option value='All'>All statuses</option>
+              {Object.keys(GROUPS).map((g) => <option key={g} value={g}>{GROUPS[g].label} (group)</option>)}
+              {d.statuses.map((s: any) => <option key={s.key} value={s.key}>{s.key}</option>)}
+            </select></div>
+          <div className='col'><label className='lab' htmlFor='fp'>Priority</label>
+            <select id='fp' className='fld' value={fPriority} onChange={(e) => setFPriority(e.target.value)}>
+              <option value='All'>All priorities</option>
+              {PRIORITIES.map((p) => <option key={p}>{p}</option>)}
+            </select></div>
+          <button className='btn' onClick={() => { setFEntity('All'); setFStatus('All'); setFPriority('All'); }}>Clear</button>
+        </div>
+      </div>
+
+      <div className='main'>
+        <div className='left'>
+          {view === 'day' && (
+            <>
+              <p className='muted' style={{ fontSize: 14 }}>Kept current as things arrive, not once a day.</p>
+              <div className='row' style={{ gap: 14 }}>
+                {[[`Today's schedule`, ['Outlook calendar', 'Google Calendar']], ['Priority inbox', ['Outlook mail']]].map(([title, names]: any) => (
+                  <div key={title} className='box card' style={{ flex: '1 1 300px' }}>
+                    <h2 style={{ fontSize: 15 }}>{title}</h2>
+                    {d.feeds.filter((f: any) => names.includes(f.name)).map((f: any) => (
+                      <div key={f.name} className='row' style={{ justifyContent: 'space-between', fontSize: 14 }}>
+                        <span>{f.name}</span>
+                        <span className='tag'>{f.status === 'live' ? 'Live · synced ' + (f.last_synced_at ? age(f.last_synced_at) + ' ago' : 'never') : 'Not connected yet'}</span>
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+              <h2 style={{ fontSize: 15, marginTop: 6 }}>Status across entities</h2>
+              <div className='scroll'><table className='t' style={{ minWidth: 520 }}>
+                <thead><tr><th scope='col'>Entity</th>{Object.keys(GROUPS).map((g) => <th key={g} scope='col'>{GROUPS[g].label}</th>)}</tr></thead>
+                <tbody>{d.entities.map((e: any) => (
+                  <tr key={e.key}><td><Ent k={e.key} /></td>
+                    {Object.keys(GROUPS).map((g) => <td key={g}>{n(all, (i) => i.entity === e.key && grpOf[i.status] === g)}</td>)}</tr>
+                ))}</tbody>
+              </table></div>
+              <h2 style={{ fontSize: 15, marginTop: 6 }}>Waiting for your sign-off</h2>
+              {n(all, (i) => i.status === 'Escalated to Founder') === 0 && <div className='empty'>Nothing is waiting on you.</div>}
+              {all.filter((i) => i.status === 'Escalated to Founder').map((i) => (
+                <div key={i.item_id} className='box row' style={{ padding: '12px 16px', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <div className='col' style={{ gap: 2 }}><b style={{ fontSize: 14 }}>{i.title}</b>
+                    <span className='muted'>{i.entity} · {i.priority} · waiting {age(i.updated_at)}{stale.includes(i) ? ' · stale' : ''}</span></div>
+                  <button className='btn' onClick={() => setSel(i.item_id)}>Open</button>
+                </div>
+              ))}
+            </>
+          )}
+
+          {view === 'needs' && (
+            <>
+              {needs.length === 0 && <div className='empty'>Nothing is waiting on you for these filters.</div>}
+              {needs.map((i: Item) => (
+                <div key={i.item_id} className='box card'>
+                  <div className='meta'><Ent k={i.entity} /><span>{i.category}</span><span>Priority: {i.priority}</span><span>Waiting {age(i.updated_at)}</span></div>
+                  <div style={{ fontSize: 16, fontWeight: 600 }}>{i.title}</div>
+                  {i.summary && <div style={{ fontSize: 14, color: '#344054', lineHeight: 1.45 }}>{i.summary}</div>}
+                  <div className='muted'>Source: <b style={{ color: 'var(--ink)' }}>{i.source_agent}</b> → Executor: <b style={{ color: 'var(--ink)' }}>{i.assigned_executor}</b> → Reviewer: <b style={{ color: 'var(--ink)' }}>{i.reviewer_agent}</b></div>
+                  <div className='row' style={{ gap: 8 }}>
+                    <button className='btn go' onClick={() => update(i.item_id, { status: i.external ? 'Approved' : 'Completed' })}>Approve</button>
+                    <button className='btn' onClick={() => setSel(i.item_id)}>Open, edit or send back</button>
+                  </div>
+                </div>
+              ))}
+            </>
+          )}
+
+          {view === 'board' && (
+            <>
+              <div className='row' style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                <span className='muted' style={{ fontSize: 14 }}>{rows.length} {rows.length === 1 ? 'item matches' : 'items match'} the filters</span>
+                <div className='row' style={{ gap: 8 }}>
+                  <button className={'btn line' + (mode === 'pipeline' ? ' on' : '')} onClick={() => setMode('pipeline')}>Pipeline</button>
+                  <button className={'btn line' + (mode === 'table' ? ' on' : '')} onClick={() => setMode('table')}>Table</button>
+                </div>
+              </div>
+              {mode === 'pipeline' ? (
+                <div className='cols'>
+                  {d.statuses.filter((s: any) => derived.inSet(s.key)).map((s: any) => {
+                    const list = rows.filter((i: Item) => i.status === s.key);
+                    return (
+                      <div key={s.key} className='colm'>
+                        <div className='row' style={{ justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                          <span className='pill' style={{ background: STATUS_COLOR[s.key] }}>{s.key}</span><span className='muted'>{list.length}</span>
+                        </div>
+                        {list.length === 0 && <span className='muted' style={{ padding: '6px 2px' }}>None</span>}
+                        {list.map((i: Item) => (
+                          <button key={i.item_id} className='mini' onClick={() => setSel(i.item_id)}>
+                            <strong>{i.title}</strong><span>{i.entity} · {i.priority}</span><span>With {i.assigned_executor}</span>
+                          </button>
+                        ))}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className='scroll'><table className='t'>
+                  <thead><tr><th scope='col'>Item</th><th scope='col'>Entity</th><th scope='col'>Status</th><th scope='col'>Executor</th><th scope='col'>Priority</th><th scope='col'>Age</th><th scope='col'><span className='lab'>Open</span></th></tr></thead>
+                  <tbody>{rows.map((i: Item) => (
+                    <tr key={i.item_id}><td style={{ fontWeight: 500 }}>{i.title}</td><td><Ent k={i.entity} /></td>
+                      <td><span className='pill' style={{ background: STATUS_COLOR[i.status] }}>{i.status}</span></td>
+                      <td>{i.assigned_executor}</td><td>{i.priority}</td><td>{age(i.updated_at)}</td>
+                      <td><button className='btn' style={{ padding: '0 12px', fontSize: 13 }} onClick={() => setSel(i.item_id)}>Open</button></td></tr>
+                  ))}</tbody>
+                </table></div>
+              )}
+            </>
+          )}
+
+          {view === 'log' && (
+            <>
+              <div className='row' style={{ gap: 10, alignItems: 'flex-end' }}>
+                <div className='col' style={{ flex: '1 1 260px' }}><label className='lab' htmlFor='q'>Search the log</label>
+                  <input id='q' className='fld' value={q} onChange={(e) => setQ(e.target.value)} placeholder='Item, person, agent or note' /></div>
+                <div className='col'><label className='lab' htmlFor='fa'>Who</label>
+                  <select id='fa' className='fld' value={fActor} onChange={(e) => setFActor(e.target.value)}>
+                    <option value='All'>Everyone</option><option value='Agent'>Agents</option><option value='Rules'>Rules engine</option><option value='You'>People</option>
+                  </select></div>
+                <span className='muted' style={{ paddingBottom: 12 }}>{logRows.length} {logRows.length === 1 ? 'entry' : 'entries'}. Entries can never be edited or deleted.</span>
+              </div>
+              <div className='scroll'><table className='t'>
+                <thead><tr><th scope='col'>When</th><th scope='col'>Who</th><th scope='col'>Item</th><th scope='col'>Entity</th><th scope='col'>Change</th><th scope='col'>Note</th></tr></thead>
+                <tbody>{logRows.map((l: any) => { const it = l.item_id ? itemById[l.item_id] : null; return (
+                  <tr key={l.id}><td>{when(l.created_at)}</td><td>{l.actor}</td><td style={{ fontWeight: 500 }}>{it?.title || ''}</td><td>{it?.entity || ''}</td><td>{logChange(l)}</td><td>{l.action === 'captured' || l.action === 'ingested' ? '' : l.note || ''}</td></tr>
+                ); })}</tbody>
+              </table></div>
+            </>
+          )}
+
+          {view === 'settings' && (
+            <>
+              <div className='box card'>
+                <h2 style={{ fontSize: 15 }}>Kill switch</h2>
+                <p className='muted' style={{ fontSize: 14 }}>Pauses every agent and all sending. No agents are running yet; the switch is recorded for when they are.</p>
+                <div><button className={'btn ' + (d.settings.agents_paused ? 'go' : 'warn')}
+                  onClick={() => act(supabase.from('tenant_settings').update({ agents_paused: !d.settings.agents_paused, updated_at: new Date().toISOString() }).eq('tenant_id', d.tenant.id))}>
+                  {d.settings.agents_paused ? 'Resume all agents' : 'Pause all agents'}</button></div>
+              </div>
+              <div className='box card'><h2 style={{ fontSize: 15 }}>Feeds</h2>
+                {d.feeds.map((f: any) => <div key={f.name} className='row' style={{ justifyContent: 'space-between', fontSize: 14 }}><span>{f.name}</span><span className='tag'>{f.status === 'live' ? 'Live' : 'Not connected yet'}</span></div>)}
+              </div>
+              <div className='box card'><h2 style={{ fontSize: 15 }}>Rule checks</h2>
+                {d.rules.map((r: any) => <div key={r.id} className='row' style={{ justifyContent: 'space-between', fontSize: 14, gap: 8 }}><span><b>{r.entity}:</b> {r.description}</span><span className='tag'>{r.severity === 'block' ? 'Blocks' : 'Flags'}</span></div>)}
+              </div>
+              <div className='box card'><h2 style={{ fontSize: 15 }}>Signed in</h2>
+                <p style={{ fontSize: 14 }}>{email}</p>
+                <div><button className='btn' onClick={() => supabase.auth.signOut()}>Sign out</button></div>
+              </div>
+            </>
+          )}
+        </div>
+
+        {selected && <Details key={selected.item_id} item={selected} d={d} color={color} update={update} close={() => setSel('')} />}
+      </div>
+    </div>
+  );
+}
+
+function Details({ item, d, color, update, close }: any) {
+  const [draft, setDraft] = useState<string>(item.draft_output || '');
+  const [reason, setReason] = useState('');
+  const [assignee, setAssignee] = useState<string>(item.assigned_executor);
+  const [moveTo, setMoveTo] = useState('');
+  const [checks, setChecks] = useState<any[]>([]);
+  useEffect(() => {
+    supabase.from('check_results').select('*').eq('item_id', item.item_id).order('id').then(({ data }) => setChecks(data || []));
+  }, [item.item_id, item.updated_at]);
+  const edited = draft !== (item.draft_output || '');
+  const history = d.log.filter((l: any) => l.item_id === item.item_id);
+  const moves: string[] = d.transitions.filter((t: any) => t.from_status === item.status).map((t: any) => t.to_status);
+  const needsYou = item.status === 'Escalated to Founder';
+  const withDraft = (patch: any) => (edited ? { ...patch, draft_output: draft } : patch);
+  const sendBack = () => { if (reason.trim()) update(item.item_id, withDraft({ status: 'Needs Revision', review_notes: reason.trim() })); };
+  const go = () => {
+    if (!moveTo) return;
+    if (moveTo === 'Needs Revision') { sendBack(); return; }
+    update(item.item_id, withDraft({ status: moveTo }));
+    setMoveTo('');
+  };
+  return (
+    <aside className='panel' aria-label='Item details'>
+      <div className='panel-body'>
+        <div className='row' style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+          <span className='pill' style={{ background: STATUS_COLOR[item.status] }}>{item.status}</span>
+          <button className='btn' style={{ padding: '0 12px', fontSize: 13 }} onClick={close}>Close</button>
+        </div>
+        <div className='col'>
+          <h2 style={{ fontSize: 18, lineHeight: 1.3 }}>{item.title}</h2>
+          <span className='muted'>{item.category} · Tier {item.tier} · updated {age(item.updated_at)} ago</span>
+        </div>
+        <div className='row' style={{ gap: 8 }}>
+          <div className='col'><label className='lab' htmlFor='de'>Entity</label>
+            <select id='de' className='fld' value={item.entity} onChange={(e) => update(item.item_id, { entity: e.target.value })}>
+              {d.entities.map((e: any) => <option key={e.key} value={e.key}>{e.label}</option>)}</select></div>
+          <div className='col'><label className='lab' htmlFor='dp'>Priority</label>
+            <select id='dp' className='fld' value={item.priority} onChange={(e) => update(item.item_id, { priority: e.target.value })}>
+              {PRIORITIES.map((p) => <option key={p}>{p}</option>)}</select></div>
+          <div className='col'><label className='lab' htmlFor='dt'>Tier</label>
+            <select id='dt' className='fld' value={item.tier} onChange={(e) => update(item.item_id, { tier: Number(e.target.value) })}>
+              <option value={1}>1 · no approval</option><option value={2}>2 · standing</option><option value={3}>3 · you decide</option></select></div>
+        </div>
+        <div className='chain'>
+          <div className='box col'><span className='lab'>Source</span><b>{item.source_agent}</b></div>
+          <div className='box col'><span className='lab'>Executor / assignee</span><b>{item.assigned_executor}</b></div>
+          <div className='box col'><span className='lab'>Reviewer</span><b>{item.reviewer_agent}</b></div>
+        </div>
+        <div className='col'>
+          <label className='lab' htmlFor='asg'>Assign or reassign</label>
+          <div className='row' style={{ gap: 8, flexWrap: 'nowrap' }}>
+            <select id='asg' className='fld' style={{ flex: 1, minWidth: 0 }} value={assignee} onChange={(e) => setAssignee(e.target.value)}>
+              <option value='Unassigned'>Unassigned</option>
+              {d.actors.filter((a: any) => ['owner', 'executor', 'chief_of_staff', 'delegate', 'staff'].includes(a.role)).map((a: any) => <option key={a.id} value={a.name}>{a.name}</option>)}
+            </select>
+            <button className='btn' disabled={assignee === item.assigned_executor} onClick={() => update(item.item_id, { assigned_executor: assignee })}>Assign</button>
+          </div>
+        </div>
+        {(item.source_note || item.payload_ref) && (
+          <div className='col'><span className='lab'>Where it came from</span>
+            <span style={{ fontSize: 14, lineHeight: 1.45 }}>{item.source_note}{item.payload_ref ? ' Record: ' + item.payload_ref : ''}</span></div>
+        )}
+        <div className='col' style={{ gap: 6 }}>
+          <div className='row' style={{ justifyContent: 'space-between' }}>
+            <label className='lab' htmlFor='dr'>Proposed draft or action (editable)</label>
+            {edited && <span className='lab' style={{ color: '#B54708' }}>Edited, not saved yet</span>}
+          </div>
+          <textarea id='dr' className='fld' rows={7} value={draft} onChange={(e) => setDraft(e.target.value)} placeholder='No draft yet.' />
+          <div><button className='btn' style={{ fontSize: 13 }} disabled={!edited} onClick={() => update(item.item_id, { draft_output: draft })}>Save edit without approving</button></div>
+        </div>
+        <div className='col' style={{ gap: 6 }}>
+          <span className='lab'>Rule checks</span>
+          {checks.length === 0 && <span className='muted'>No rule checks have run on this item.</span>}
+          {checks.map((c) => <div key={c.id} className='check'><b style={{ color: c.passed ? '#067647' : '#B42318' }}>{c.passed ? 'Passed' : 'Failed'}</b><span>{c.description}{c.detail ? ' (' + c.detail + ')' : ''}</span></div>)}
+        </div>
+        {item.review_notes && <div className='col'><span className='lab'>Reviewer note</span><span style={{ fontSize: 14, lineHeight: 1.45 }}>{item.review_notes}</span></div>}
+        <div className='col' style={{ gap: 6 }}>
+          <span className='lab'>History</span>
+          {history.map((h: any) => <div key={h.id} className='hist'><span>{when(h.created_at)}</span><span><b>{h.actor}</b> · {h.action === 'status_change' ? h.from_status + ' to ' + h.to_status : h.action.replace('_', ' ')}{h.note && h.action !== 'captured' && h.action !== 'ingested' ? ': ' + h.note : ''}</span></div>)}
+        </div>
+        <div className='col'>
+          <label className='lab' htmlFor='rs'>Reason for sending back (required to send back)</label>
+          <textarea id='rs' className='fld' rows={2} value={reason} onChange={(e) => setReason(e.target.value)} />
+        </div>
+        {moves.length > 0 && (
+          <div className='col'>
+            <label className='lab' htmlFor='mv'>Move by hand</label>
+            <div className='row' style={{ gap: 8, flexWrap: 'nowrap' }}>
+              <select id='mv' className='fld' style={{ flex: 1, minWidth: 0 }} value={moveTo} onChange={(e) => setMoveTo(e.target.value)}>
+                <option value=''>Choose the next status</option>
+                {moves.map((m) => <option key={m}>{m}</option>)}
+              </select>
+              <button className='btn' disabled={!moveTo || (moveTo === 'Needs Revision' && !reason.trim())} onClick={go}>Move</button>
+            </div>
+          </div>
+        )}
+      </div>
+      {needsYou && (
+        <div className='panel-foot'>
+          <button className='btn go' style={{ flex: '1 1 140px' }} onClick={() => update(item.item_id, withDraft({ status: item.external ? 'Approved' : 'Completed' }))}>Approve</button>
+          <button className='btn' style={{ flex: '1 1 140px' }} disabled={!reason.trim()} onClick={sendBack}>Send back</button>
+        </div>
+      )}
+    </aside>
+  );
+}
