@@ -153,3 +153,14 @@ Not done in Phase 1
   be replaced with his real Grok instructions. Entities added: Wasatch Sports Academy, Books.
 - Cheaper Grok: watches and fact-checks run on grok-4.3 (`XAI_LIGHT_MODEL`); research stays on grok-4.7.
   xAI rate corrected to $2/$6 per million tokens. Zero data retention confirmed on.
+- 11 Dec: Francis signed in to grok.com in the browser pane and asked for his bots' instructions to be copied.
+  Read 28 bot profiles (read-only; each profile editor was opened and closed without saving). 26 briefs copied
+  verbatim into `actors.instructions`, each followed by its Grok routine names and a note on what the board lacks
+  (file workspace, schedules, connectors, agent-to-agent messages). All custom agents remain switched off.
+  - "African Fables" had an empty profile in Grok: its board agent keeps a draft brief.
+  - "Research Assistant" corresponds to the board's Research agent and was not overwritten.
+  - "Corrections Workplace English" was not on his list and was added, off.
+  - Marketing, Axiom specialist and Zion specialist now hold their Grok briefs, but the code applies briefs only
+    to custom agents, so those three briefs are stored and not in effect.
+  - Stale details inside the copied briefs, left as written: axiomfinancialpro.com, zionrehabcenter.com,
+    zionpcagency.com, 385-503-2324.
