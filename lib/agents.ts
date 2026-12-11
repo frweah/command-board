@@ -9,7 +9,7 @@ import { fetchWarrants, authNumbers } from './warrants';
 import { crmPayments } from './crm';
 import { standingFor, type Standing } from './standing';
 import { parseRef, readMessage, groupOf } from './mail';
-import { askGrok, askMuse, XAI_RATE, MUSE_RATE } from './providers';
+import { askGrok, askMuse, XAI_RATE, XAI_LIGHT_RATE, XAI_LIGHT_MODEL, MUSE_RATE } from './providers';
 
 type Step = { item_id: string; title: string; step: string; result: string };
 const PRIORITIES = ['Critical', 'High', 'Normal', 'Low'];
@@ -69,22 +69,23 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
   // One JSON answer from the model, retried once if it is not valid JSON. Usage is recorded either way.
   let providerError = '';
   const unwrap = (t: string) => { const s = t.indexOf('{'), e = t.lastIndexOf('}'); return s >= 0 && e > s ? t.slice(s, e + 1) : t; };
-  const ask = async (system: string, input: any, check: (j: any) => boolean, provider: 'azure' | 'grok' | 'muse' = 'azure') => {
+  const ask = async (system: string, input: any, check: (j: any) => boolean, provider: 'azure' | 'grok' | 'grok-light' | 'muse' = 'azure') => {
     providerError = '';
     for (let attempt = 0; attempt < 2; attempt++) {
       if (spent >= cap) { stopped = 'Daily spend cap reached.'; return null; }
       calls++;
-      const a: any = provider === 'grok' ? await askGrok(system + '\n\nYou have live web and X search. Use it for anything current, and say where each finding came from. Output only the JSON object.', JSON.stringify(input))
+      const a: any = provider === 'grok-light' ? await askGrok(system, JSON.stringify(input), true, 3000, XAI_LIGHT_MODEL)
+        : provider === 'grok' ? await askGrok(system + '\n\nYou have live web and X search. Use it for anything current, and say where each finding came from. Output only the JSON object.', JSON.stringify(input))
         : provider === 'muse' ? await askMuse(system, JSON.stringify(input), true)
         : await askModel([{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(input) }], 6000, true);
-      const rate = provider === 'grok' ? XAI_RATE : provider === 'muse' ? MUSE_RATE : RATE;
+      const rate = provider === 'grok' ? XAI_RATE : provider === 'grok-light' ? XAI_LIGHT_RATE : provider === 'muse' ? MUSE_RATE : RATE;
       if (a.inTok || a.outTok) {
         spent += (a.inTok * rate.input + a.outTok * rate.output) / 1e6;
         // The usage table prices tokens at the Azure rate, so outside-model tokens are recorded at their Azure-equivalent weight.
         await sb.rpc('record_usage', { p_tenant: tenant, p_in: Math.round(a.inTok * rate.input / RATE.input), p_out: Math.round(a.outTok * rate.output / RATE.output) });
       }
       if (!a.ok) {
-        if (provider !== 'azure') { providerError = (provider === 'grok' ? 'Grok' : 'Muse') + ' could not run: ' + a.text; return null; }
+        if (provider !== 'azure') { providerError = (provider === 'muse' ? 'Muse' : 'Grok') + ' could not run: ' + a.text; return null; }
         if (a.status === 429 || a.status === 0) { stopped = a.text; return null; }
         continue;
       }
@@ -142,7 +143,7 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
     const results = runRules((rules || []) as Rule[], { entity: it.entity, category: it.category, external, channel, draft: text, warrants, crm, itemText: [it.title, it.summary, it.source_note].filter(Boolean).join('\n') });
     // Marketing copy is checked by Grok, a different model from the one that wrote it, against current sources before the reviewer sees it.
     if (who === marketer && !AZURE_ONLY.includes(it.entity)) {
-      const v = await ask(FACT_CHECK, { text, entity: it.entity }, (x) => x?.verdict === 'pass' || x?.verdict === 'issues', 'grok');
+      const v = await ask(FACT_CHECK, { text, entity: it.entity }, (x) => x?.verdict === 'pass' || x?.verdict === 'issues', 'grok-light');
       const issues = Array.isArray(v?.issues) ? v.issues.slice(0, 8).map((s: any) => clip(s, 240)) : [];
       results.push(v
         ? { rule_key: 'grok_fact_check', description: 'Grok checked the factual claims against current sources', severity: 'block', passed: v.verdict === 'pass', detail: v.verdict === 'pass' ? null : issues.join(' | ') || 'Grok raised a concern without detail.', fixable: true }

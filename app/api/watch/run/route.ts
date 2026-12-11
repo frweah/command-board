@@ -1,5 +1,5 @@
 import { member } from '../../../../lib/member';
-import { askGrok, XAI_RATE } from '../../../../lib/providers';
+import { askGrok, XAI_LIGHT_RATE as XAI_RATE, XAI_LIGHT_MODEL } from '../../../../lib/providers';
 import { RATE } from '../../../../lib/model';
 
 export const dynamic = 'force-dynamic';
@@ -30,7 +30,7 @@ export async function POST(req: Request) {
   for (const w of due) {
     if (['Zion Voc Rehab', 'Personal Care'].includes(w.entity)) { out.push('Skipped a ' + w.entity + ' topic: those are not sent to an outside model.'); continue; }
     if (spent >= Number(s.daily_spend_cap_usd)) { out.push('Daily spend cap reached.'); break; }
-    const a = await askGrok(WATCH, JSON.stringify({ topic: w.topic, since: w.last_run_at, today }), true, 1500);
+    const a = await askGrok(WATCH, JSON.stringify({ topic: w.topic, since: w.last_run_at, today }), true, 1500, XAI_LIGHT_MODEL);
     if (a.inTok || a.outTok) {
       spent += (a.inTok * XAI_RATE.input + a.outTok * XAI_RATE.output) / 1e6;
       await m.sb.rpc('record_usage', { p_tenant: s.tenant_id, p_in: Math.round(a.inTok * XAI_RATE.input / RATE.input), p_out: Math.round(a.outTok * XAI_RATE.output / RATE.output) });
