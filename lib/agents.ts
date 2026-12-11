@@ -5,7 +5,8 @@ import { askModel, RATE } from './model';
 import { runRules, FIXABLE, neverToModel, type Rule } from './rules';
 import { TRIAGE, EXECUTION, REVIEWER } from './prompts';
 import { graphToken } from './graph';
-import { fetchWarrants } from './warrants';
+import { fetchWarrants, authNumbers } from './warrants';
+import { crmPayments } from './crm';
 import { standingFor, type Standing } from './standing';
 
 type Step = { item_id: string; title: string; step: string; result: string };
@@ -89,7 +90,8 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
     const needsWarrants = external && (rules || []).some((r: any) => r.rule_key === 'warrants_check' && r.entity === it.entity);
     const msToken = needsWarrants ? await graphToken(sb, tenant) : null;
     const warrants = msToken ? await fetchWarrants(msToken) : null;
-    const results = runRules((rules || []) as Rule[], { entity: it.entity, category: it.category, external, channel, draft: text, warrants, itemText: [it.title, it.summary, it.source_note].filter(Boolean).join('\n') });
+    const crm = needsWarrants ? (await crmPayments(authNumbers(text + '\n' + [it.title, it.summary, it.source_note].filter(Boolean).join('\n')))).data : undefined;
+    const results = runRules((rules || []) as Rule[], { entity: it.entity, category: it.category, external, channel, draft: text, warrants, crm, itemText: [it.title, it.summary, it.source_note].filter(Boolean).join('\n') });
     await step(it, who, 'In Progress', {
       status: 'Pending Review', draft_output: text, external,
       plan: { execution: { recipient_or_target: clip(j.proposed_action?.recipient_or_target, 200), channel, notes: clip(j.execution_notes, 2000) } },

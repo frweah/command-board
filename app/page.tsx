@@ -575,7 +575,7 @@ function Board({ email }: { email: string }) {
                   : <span className='err' style={{ fontSize: 14 }}>{boxes.message}</span>)}
               </div>
               <div className='box card'><h2 style={{ fontSize: 15 }}>Warrants check</h2>
-                <p className='muted' style={{ fontSize: 14 }}>Type one or more authorization numbers to see whether the warrant index already shows a payment. This is the same check the agents run before a USOR payment follow-up.</p>
+                <p className='muted' style={{ fontSize: 14 }}>Type one or more authorization numbers to see whether the warrant index or the Zion CRM already shows a payment. This is the same check the agents run before a USOR payment follow-up.</p>
                 <div className='row' style={{ gap: 8, alignItems: 'flex-end' }}>
                   <div className='col' style={{ flex: '1 1 240px' }}><label className='lab' htmlFor='wq'>Authorization numbers</label><input id='wq' className='fld' value={wq} onChange={(e) => setWq(e.target.value)} placeholder='V1234567, V1234568' /></div>
                   <button className='btn' disabled={!wq.trim() || wr === 'busy'} onClick={async () => {
@@ -587,12 +587,13 @@ function Board({ email }: { email: string }) {
                     } catch { setWr({ ok: false, message: 'The check could not run.' }); }
                   }}>Check</button>
                 </div>
-                {wr === 'busy' && <span className='muted' style={{ fontSize: 14 }} role='status'>Reading the warrant index…</span>}
+                {wr === 'busy' && <span className='muted' style={{ fontSize: 14 }} role='status'>Reading the warrant index and the CRM…</span>}
                 {wr && wr !== 'busy' && (wr.ok
                   ? <div className='col' style={{ gap: 4 }} role='status'>
                       <span style={{ fontSize: 14, fontWeight: 600, color: wr.passed ? '#067647' : '#B42318' }}>{wr.passed ? 'Clear to follow up' : 'Do not follow up yet'}</span>
                       <span style={{ fontSize: 14 }}>{wr.detail}</span>
                       <span className='muted' style={{ fontSize: 13 }}>Index: {wr.rows} payment lines, last changed {new Date(wr.indexModified).toLocaleDateString()}.{wr.newestFile ? ' Newest file in the folder: ' + wr.newestFile.name + ', ' + new Date(wr.newestFile.modified).toLocaleDateString() + '.' : ''}</span>
+                      <span className='muted' style={{ fontSize: 13 }}>{wr.crm?.error ? 'Zion CRM: not reached (' + wr.crm.error + ').' : 'Zion CRM: reached. Payments recorded through ' + (wr.crm?.latestPaidOn || 'none') + '; ' + (wr.crm?.nextSteps ?? '?') + ' items on its what-is-next list.'}</span>
                     </div>
                   : <span className='err' style={{ fontSize: 14 }} role='alert'>{wr.message}</span>)}
               </div>

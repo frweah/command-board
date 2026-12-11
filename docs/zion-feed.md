@@ -58,3 +58,17 @@ alter role command_board_reader rename to command_board_agent;
 alter role command_board_agent reset default_transaction_read_only;
 -- then command_board.record_followup as created on 2026-12-11 (see the CRM database for the body)
 ```
+
+## 11 Dec 2026: payment status door, and the board's connection
+
+Third function in the CRM, read-only, numbers and dates only:
+`command_board.payment_status(p_numbers text[])` returns the latest paid-on date across all authorizations and,
+for each number asked (20 at most), how many billing lines exist, how many are paid, and the last paid and
+submitted dates. Execute is granted to `command_board_agent` only.
+
+The board signs in as `command_board_agent` through Supabase's shared pooler (port 6543). The password is in
+Vercel as `ZION_CRM_DB_PASSWORD`. The connection is encrypted; the pooler's certificate is not verified.
+
+The warrants rule now asks both the warrant index and the CRM. Either showing a payment stops the follow-up.
+A stale index no longer blocks by itself: the CRM may stand in when it knows the authorization and its own
+payment record reaches to within a week of the newest warrant file.
