@@ -39,3 +39,10 @@ Not done in Phase 1
 - Warrants rule is real code (`lib/warrants.ts`), tested on made-up rows: not connected, no number named, unpaid, paid, part-paid and stale index.
 - Microsoft connection (`lib/graph.ts`, `/api/ms/*`, `/ms-callback`, table `connections`): read-only scopes, refresh token encrypted with a key derived from MS_CLIENT_SECRET. Encryption and state signing tested; the Microsoft round trip is untested until MS_CLIENT_SECRET is in Vercel and `/ms-callback` is a redirect address on the Entra app.
 - Zion feed decisions and the CRM read-only door: see `docs/zion-feed.md`. The watcher itself is not built.
+
+## 2026-12-11 Phase 3, part 1: Executive Day schedule
+
+- Google Calendar connection (`lib/google.ts`, `/api/google/*`, `/google-callback`): read-only, main calendar, refresh token encrypted with a key derived from GOOGLE_CLIENT_SECRET.
+- `/api/day` reads today's events from Google and, once connected, Outlook. Events are shown and never stored. Overlapping timed events are marked as conflicts. Day window and conflict logic tested, including the daylight-saving day.
+- Sign-off list sorted oldest first with aging labels from the 2 hour, 4 hour and 1 day settings.
+- Not built: Chief-of-Staff agent on mail, calendar conflicts as work items, notifications.

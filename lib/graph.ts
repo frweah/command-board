@@ -1,7 +1,8 @@
 // Server-only. The board's Microsoft connection: one delegated sign-in by the owner, kept as an encrypted
 // refresh token. Read-only scopes. Nothing here sends mail.
-import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes, timingSafeEqual } from 'crypto';
+import * as vault from './vault';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { Ev } from './day';
 
 export const MS_SCOPES = 'offline_access User.Read Mail.Read Mail.Read.Shared Calendars.Read Files.Read';
 const tenantId = () => process.env.MS_TENANT_ID || '';
@@ -9,34 +10,10 @@ const clientId = () => process.env.MS_CLIENT_ID || '';
 const secret = () => process.env.MS_CLIENT_SECRET || '';
 export const msConfigured = () => Boolean(tenantId() && clientId() && secret());
 
-// The stored token is encrypted with a key derived from the client secret, which only the server holds.
-const key = () => Buffer.from(hkdfSync('sha256', secret(), 'command-board-token-v1', 'refresh-token', 32));
-export function seal(plain: string) {
-  const iv = randomBytes(12);
-  const c = createCipheriv('aes-256-gcm', key(), iv);
-  const body = Buffer.concat([c.update(plain, 'utf8'), c.final()]);
-  return [iv, c.getAuthTag(), body].map((b) => b.toString('base64url')).join('.');
-}
-export function open(sealed: string) {
-  const [iv, tag, body] = sealed.split('.').map((s) => Buffer.from(s, 'base64url'));
-  const d = createDecipheriv('aes-256-gcm', key(), iv);
-  d.setAuthTag(tag);
-  return Buffer.concat([d.update(body), d.final()]).toString('utf8');
-}
-
-// The state value ties the Microsoft round trip to the signed-in member who started it. Ten minutes.
-const sign = (s: string) => createHmac('sha256', secret()).update(s).digest('base64url');
-export function makeState(userId: string) {
-  const body = Buffer.from(JSON.stringify({ u: userId, e: Date.now() + 600000, n: randomBytes(8).toString('hex') })).toString('base64url');
-  return body + '.' + sign(body);
-}
-export function readState(state: string, userId: string) {
-  const [body, mac] = String(state || '').split('.');
-  if (!body || !mac) return false;
-  const a = Buffer.from(mac), b = Buffer.from(sign(body));
-  if (a.length !== b.length || !timingSafeEqual(a, b)) return false;
-  try { const j = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')); return j.u === userId && j.e > Date.now(); } catch { return false; }
-}
+export const seal = (plain: string) => vault.seal(secret(), plain);
+export const open = (sealed: string) => vault.open(secret(), sealed);
+export const makeState = (userId: string) => vault.makeState(secret(), userId);
+export const readState = (state: string, userId: string) => vault.readState(secret(), state, userId);
 
 export const authorizeUrl = (redirect: string, state: string) =>
   'https://login.microsoftonline.com/' + tenantId() + '/oauth2/v2.0/authorize?' + new URLSearchParams({
@@ -75,4 +52,21 @@ export async function graphToken(sb: SupabaseClient, tenant: string): Promise<st
     await sb.from('connections').update({ secret_enc: seal(t.refresh_token), updated_at: new Date().toISOString() }).eq('tenant_id', tenant).eq('name', 'microsoft');
     return t.access_token;
   } catch { return null; }
+}
+
+// Today's events on the connected Microsoft account's calendar. Null when not connected.
+export async function outlookEvents(sb: SupabaseClient, tenant: string, start: Date, end: Date): Promise<Ev[] | null> {
+  const token = await graphToken(sb, tenant);
+  if (!token) return null;
+  const url = 'https://graph.microsoft.com/v1.0/me/calendarView?' + new URLSearchParams({
+    startDateTime: start.toISOString(), endDateTime: end.toISOString(), $select: 'subject,start,end,isAllDay,location,isCancelled,showAs', $orderby: 'start/dateTime', $top: '50',
+  }).toString();
+  const res = await fetch(url, { headers: { authorization: 'Bearer ' + token, Prefer: 'outlook.timezone="UTC"' } });
+  if (!res.ok) throw new Error('Outlook calendar could not be read just now.');
+  const items: any[] = (await res.json()).value || [];
+  const z = (s: string) => (s && !/[zZ]|[+-]\d\d:\d\d$/.test(s) ? s + 'Z' : s);
+  return items.filter((e) => !e.isCancelled && e.showAs !== 'free').map((e) => ({
+    source: 'Outlook calendar' as const, title: String(e.subject || '(no title)').slice(0, 200),
+    start: z(e.start?.dateTime), end: z(e.end?.dateTime), allDay: Boolean(e.isAllDay), location: String(e.location?.displayName || '').slice(0, 200),
+  }));
 }

@@ -96,6 +96,8 @@ function Board({ email }: { email: string }) {
   const [agentNote, setAgentNote] = useState('');
   const [spend, setSpend] = useState('');
   const [msNote, setMsNote] = useState('');
+  const [gNote, setGNote] = useState('');
+  const [day, setDay] = useState<any>(null);
   const [q, setQ] = useState('');
   const [fActor, setFActor] = useState('All');
 
@@ -142,6 +144,24 @@ function Board({ email }: { email: string }) {
       await load();
     })();
   }, [waiting, agentNote, load]);
+
+  // Today's schedule is read live from the calendars while Executive Day is open, and again every five minutes.
+  const hasCalendar = !!d && d.conns.some((c: any) => c.name === 'google' || c.name === 'microsoft');
+  useEffect(() => {
+    if (view !== 'day' || !hasCalendar) return;
+    let off = false;
+    const go = async () => {
+      try {
+        const { data } = await supabase.auth.getSession();
+        const res = await fetch('/api/day', { method: 'POST', headers: { authorization: 'Bearer ' + (data.session?.access_token || '') } });
+        const j = await res.json();
+        if (!off && j.ok) setDay(j);
+      } catch { /* keep the last schedule on screen */ }
+    };
+    go();
+    const t = setInterval(go, 300000);
+    return () => { off = true; clearInterval(t); };
+  }, [view, hasCalendar]);
 
   const act = async (p: PromiseLike<{ error: any }>) => {
     setErr('');
@@ -203,6 +223,16 @@ function Board({ email }: { email: string }) {
       const j = await res.json();
       setMc(j.ok ? 'Connected: ' + (j.model || 'model') + ' answered in ' + j.ms + ' ms.' : 'Not connected: ' + j.message);
     } catch { setMc('Not connected: the check could not run.'); }
+  };
+  const authed = async (url: string) => {
+    const { data } = await supabase.auth.getSession();
+    const res = await fetch(url, { method: 'POST', headers: { authorization: 'Bearer ' + (data.session?.access_token || '') } });
+    return res.json();
+  };
+  const connectGoogle = async () => {
+    setGNote('Opening Google…');
+    try { const j = await authed('/api/google/start'); if (j.ok && j.url) window.location.href = j.url; else setGNote(j.message || 'The connection could not start.'); }
+    catch { setGNote('The connection could not start.'); }
   };
   const connectMs = async () => {
     setMsNote('Opening Microsoft…');
@@ -305,6 +335,22 @@ function Board({ email }: { email: string }) {
                         <span className='tag'>{f.status === 'live' ? 'Live · synced ' + (f.last_synced_at ? age(f.last_synced_at) + ' ago' : 'never') : 'Not connected yet'}</span>
                       </div>
                     ))}
+                    {title === `Today's schedule` && day && (() => {
+                      const clash = new Set<number>((day.conflicts || []).flat());
+                      const at = (s: string) => new Date(s).toLocaleTimeString('en-US', { timeZone: day.timeZone, hour: 'numeric', minute: '2-digit' });
+                      return (
+                        <div className='col' style={{ gap: 6, marginTop: 4 }}>
+                          {Object.entries(day.feeds || {}).filter(([, f]: any) => f.error).map(([name, f]: any) => <span key={name} className='err' style={{ fontSize: 13 }}>{name}: {f.error}</span>)}
+                          {day.events.length === 0 && <span className='muted' style={{ fontSize: 14 }}>Nothing on the calendar today.</span>}
+                          {clash.size > 0 && <span style={{ fontSize: 13, fontWeight: 600, color: '#B42318' }}>{day.conflicts.length} {day.conflicts.length === 1 ? 'conflict' : 'conflicts'} today</span>}
+                          {day.events.map((e: any, i: number) => (
+                            <div key={i} className='row' style={{ gap: 10, fontSize: 14, flexWrap: 'nowrap', alignItems: 'baseline' }}>
+                              <span style={{ flex: '0 0 118px', color: clash.has(i) ? '#B42318' : undefined, fontWeight: clash.has(i) ? 600 : 400 }}>{e.allDay ? 'All day' : at(e.start) + ' – ' + at(e.end)}</span>
+                              <span style={{ minWidth: 0 }}>{e.title}{e.location ? <span className='muted'> · {e.location}</span> : null}{clash.has(i) ? <span style={{ color: '#B42318' }}> · overlaps</span> : null}</span>
+                            </div>
+                          ))}
+                        </div>);
+                    })()}
                   </div>
                 ))}
               </div>
@@ -318,13 +364,16 @@ function Board({ email }: { email: string }) {
               </table></div>
               <h2 style={{ fontSize: 15, marginTop: 6 }}>Waiting for your sign-off</h2>
               {n(all, (i) => i.status === 'Escalated to Founder') === 0 && <div className='empty'>Nothing is waiting on you.</div>}
-              {all.filter((i) => i.status === 'Escalated to Founder').map((i) => (
-                <div key={i.item_id} className='box row' style={{ padding: '12px 16px', justifyContent: 'space-between', alignItems: 'center' }}>
+              {all.filter((i) => i.status === 'Escalated to Founder').sort((a, b) => new Date(a.updated_at).getTime() - new Date(b.updated_at).getTime()).map((i) => {
+                const mins = (Date.now() - new Date(i.updated_at).getTime()) / 60000;
+                const aged = mins > d.settings.stale_after_minutes ? 'stale' : mins > d.settings.top_after_minutes ? 'waiting too long' : mins > d.settings.resend_after_minutes ? 'getting old' : '';
+                return (
+                <div key={i.item_id} className='box row' style={{ padding: '12px 16px', justifyContent: 'space-between', alignItems: 'center', borderColor: aged === 'stale' || aged === 'waiting too long' ? '#B42318' : undefined }}>
                   <div className='col' style={{ gap: 2 }}><b style={{ fontSize: 14 }}>{i.title}</b>
-                    <span className='muted'>{i.entity} · {i.priority} · waiting {age(i.updated_at)}{stale.includes(i) ? ' · stale' : ''}</span></div>
+                    <span className='muted'>{i.entity} · {i.priority} · waiting {age(i.updated_at)}{aged ? <b style={{ color: '#B42318' }}> · {aged}</b> : null}</span></div>
                   <button className='btn' onClick={() => setSel(i.item_id)}>Open</button>
-                </div>
-              ))}
+                </div>);
+              })}
             </>
           )}
 
@@ -412,7 +461,7 @@ function Board({ email }: { email: string }) {
             <>
               <div className='box card'>
                 <h2 style={{ fontSize: 15 }}>Kill switch</h2>
-                <p className='muted' style={{ fontSize: 14 }}>Pauses every agent and all sending. No agents are running yet; the switch is recorded for when they are.</p>
+                <p className='muted' style={{ fontSize: 14 }}>Pauses every agent at once. The database refuses agent writes while it is on.</p>
                 <div><button className={'btn ' + (d.settings.agents_paused ? 'go' : 'warn')}
                   onClick={() => act(supabase.from('tenant_settings').update({ agents_paused: !d.settings.agents_paused, updated_at: new Date().toISOString() }).eq('tenant_id', d.tenant.id))}>
                   {d.settings.agents_paused ? 'Resume all agents' : 'Pause all agents'}</button></div>
@@ -422,6 +471,15 @@ function Board({ email }: { email: string }) {
               </div>
               <div className='box card'><h2 style={{ fontSize: 15 }}>Rule checks</h2>
                 {d.rules.map((r: any) => <div key={r.id} className='row' style={{ justifyContent: 'space-between', fontSize: 14, gap: 8 }}><span><b>{r.entity}:</b> {r.description}</span><span className='tag'>{r.severity === 'block' ? 'Blocks' : 'Flags'}</span></div>)}
+              </div>
+              <div className='box card'><h2 style={{ fontSize: 15 }}>Google Calendar connection</h2>
+                <p className='muted' style={{ fontSize: 14 }}>Read-only, main calendar. Events are shown on Executive Day and are not stored.</p>
+                {(() => { const c = d.conns.find((x: any) => x.name === 'google'); return (
+                  <div className='row' style={{ gap: 10 }}>
+                    <span style={{ fontSize: 14 }}>{c ? 'Connected as ' + c.account : 'Not connected yet'}</span>
+                    <button className='btn' onClick={connectGoogle}>{c ? 'Reconnect' : 'Connect Google Calendar'}</button>
+                    {gNote && <span style={{ fontSize: 14 }} role='status'>{gNote}</span>}
+                  </div>); })()}
               </div>
               <div className='box card'><h2 style={{ fontSize: 15 }}>Microsoft connection</h2>
                 <p className='muted' style={{ fontSize: 14 }}>Read-only: mail, calendar and the warrants folder. The board sends nothing through it.</p>
