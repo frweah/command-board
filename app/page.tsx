@@ -100,6 +100,8 @@ function Board({ email }: { email: string }) {
   const [picked, setPicked] = useState<string[]>([]);
   const [sa, setSa] = useState({ entity: '', category: '', recipient_class: '', template: '' });
   const [np, setNp] = useState({ email: '', role: 'delegate' });
+  const [wq, setWq] = useState('');
+  const [wr, setWr] = useState<any>(null);
   const [day, setDay] = useState<any>(null);
   const [q, setQ] = useState('');
   const [fActor, setFActor] = useState('All');
@@ -566,6 +568,28 @@ function Board({ email }: { email: string }) {
                     <button className='btn' onClick={connectMs}>{c ? 'Reconnect' : 'Connect Microsoft'}</button>
                     {msNote && <span style={{ fontSize: 14 }} role='status'>{msNote}</span>}
                   </div>); })()}
+              </div>
+              <div className='box card'><h2 style={{ fontSize: 15 }}>Warrants check</h2>
+                <p className='muted' style={{ fontSize: 14 }}>Type one or more authorization numbers to see whether the warrant index already shows a payment. This is the same check the agents run before a USOR payment follow-up.</p>
+                <div className='row' style={{ gap: 8, alignItems: 'flex-end' }}>
+                  <div className='col' style={{ flex: '1 1 240px' }}><label className='lab' htmlFor='wq'>Authorization numbers</label><input id='wq' className='fld' value={wq} onChange={(e) => setWq(e.target.value)} placeholder='V1234567, V1234568' /></div>
+                  <button className='btn' disabled={!wq.trim() || wr === 'busy'} onClick={async () => {
+                    setWr('busy');
+                    try {
+                      const { data } = await supabase.auth.getSession();
+                      const res = await fetch('/api/warrants', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + (data.session?.access_token || '') }, body: JSON.stringify({ text: wq }) });
+                      setWr(await res.json());
+                    } catch { setWr({ ok: false, message: 'The check could not run.' }); }
+                  }}>Check</button>
+                </div>
+                {wr === 'busy' && <span className='muted' style={{ fontSize: 14 }} role='status'>Reading the warrant index…</span>}
+                {wr && wr !== 'busy' && (wr.ok
+                  ? <div className='col' style={{ gap: 4 }} role='status'>
+                      <span style={{ fontSize: 14, fontWeight: 600, color: wr.passed ? '#067647' : '#B42318' }}>{wr.passed ? 'Clear to follow up' : 'Do not follow up yet'}</span>
+                      <span style={{ fontSize: 14 }}>{wr.detail}</span>
+                      <span className='muted' style={{ fontSize: 13 }}>Index: {wr.rows} payment lines, last changed {new Date(wr.indexModified).toLocaleDateString()}.{wr.newestFile ? ' Newest file in the folder: ' + wr.newestFile.name + ', ' + new Date(wr.newestFile.modified).toLocaleDateString() + '.' : ''}</span>
+                    </div>
+                  : <span className='err' style={{ fontSize: 14 }} role='alert'>{wr.message}</span>)}
               </div>
               <div className='box card'><h2 style={{ fontSize: 15 }}>AI model</h2>
                 <p className='muted' style={{ fontSize: 14 }}>Checks that the board can reach the model with the key saved on the server.</p>
