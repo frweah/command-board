@@ -189,6 +189,12 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
             else { await step(it, triager, 'Ingested', { status: 'Escalated to Founder', summary: 'Triage could not classify this item. It needs your eyes.' }); result = 'Could not be classified: sent to you.'; }
           } else {
             const entity = entityKeys.includes(j.entity) ? j.entity : (entityKeys.includes('Other') ? 'Other' : it.entity);
+            // An incoming email that asks nothing of anyone is filed here: no draft, no review, nothing for the owner to clear.
+            if (j.no_action_needed === true && parseRef(it.payload_ref) && j.next_status !== 'Escalated to Founder') {
+              await step(it, triager, 'Ingested', { entity, category: clip(j.category || it.category, 60), priority: 'Low', summary: clip('For information, no action needed. ' + j.triage_summary, 600), status: 'Filed' });
+              steps.push({ item_id: it.item_id, title: clip(it.title, 80), step: it.status, result: 'Filed as information: no draft.' });
+              continue;
+            }
             const toFounder = j.next_status === 'Escalated to Founder' || people.includes(j.assigned_executor);
             const executor = pick(j.assigned_executor) || executors[0];
             await step(it, triager, 'Ingested', {

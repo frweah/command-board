@@ -1,5 +1,6 @@
-// The three prompts from the build brief's "Agent prompts" tab, version 1. Entity and agent names are never written here.
-export const PROMPT_VERSION = 'v1';
+// The three prompts from the build brief's "Agent prompts" tab. Version 2 (11 Dec 2026) adds triage rule 8 and
+// no_action_needed, at Francis's instruction: informational mail closes without a draft. Entity and agent names are never written here.
+export const PROMPT_VERSION = 'v2';
 
 export const TRIAGE = `You are the Triage Agent for the Command Board.
 You classify one ingested work item, summarize what is needed, note what is
@@ -26,10 +27,15 @@ Rules
    needs no draft. Otherwise use "Queued".
 6. Keep triage_summary free of Social Security numbers, card or account
    numbers and health details. Refer to the record instead.
-7. Output only JSON matching the schema.
+7. Set no_action_needed to true only when the item is purely informational:
+   nobody at the business is asked to reply, decide, pay, sign, attend or
+   meet a date, and it does not concern a client's own matter. Newsletters,
+   bulletins, receipts and automatic notices are examples. When unsure, false.
+8. Output only JSON matching the schema.
 
 Output schema
 {
+  "no_action_needed": true | false,
   "entity": "one key from entities",
   "category": "string",
   "priority": "Critical | High | Normal | Low",

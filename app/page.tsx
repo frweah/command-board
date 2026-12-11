@@ -13,7 +13,7 @@ const GROUPS: Record<string, { label: string; color: string }> = {
 };
 const STATUS_COLOR: Record<string, string> = {
   Ingested: '#667085', Queued: '#475467', 'In Progress': '#175CD3', 'Pending Review': '#6941C6',
-  'Needs Revision': '#C4320A', Approved: '#067647', Completed: '#344054', 'Escalated to Founder': '#B42318',
+  'Needs Revision': '#C4320A', Approved: '#067647', Completed: '#344054', Filed: '#98A2B3', 'Escalated to Founder': '#B42318',
 };
 const PRIORITIES = ['Critical', 'High', 'Normal', 'Low'];
 
@@ -242,7 +242,7 @@ function Board({ email }: { email: string }) {
     needs_you: n(all, (i) => i.status === 'Escalated to Founder' && (i.priority === 'High' || i.priority === 'Critical')) + ' high priority · your sign-off only',
     with_agents: n(all, (i) => i.status === 'In Progress') + ' in progress · ' + n(all, (i) => i.status === 'Queued') + ' queued · ' + n(all, (i) => i.status === 'Ingested') + ' ingested',
     in_review: n(all, (i) => i.status === 'Pending Review') + ' pending review · ' + n(all, (i) => i.status === 'Needs Revision') + ' needs revision',
-    cleared: n(all, (i) => i.status === 'Approved') + ' approved · ' + n(all, (i) => i.status === 'Completed') + ' completed',
+    cleared: n(all, (i) => i.status === 'Approved') + ' approved · ' + n(all, (i) => i.status === 'Completed') + ' completed · ' + n(all, (i) => i.status === 'Filed') + ' filed',
   };
   const capture = () => {
     const title = cap.trim();

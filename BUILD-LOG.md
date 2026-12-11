@@ -138,3 +138,9 @@ Not done in Phase 1
   failed recoveries the item goes to a person (migration 0013, `agent_note`).
 - Cost note: Grok with search uses far more input tokens than the Azure model. One day of testing came to about
   $1.56 against the $5 cap.
+- 11 Dec, at Francis's instruction: informational mail closes without a draft. New status "Filed" (migration 0014)
+  and triage prompt version 2 (`no_action_needed`). Only an incoming email can be filed by an agent, only straight
+  from triage; only a person reopens one. The tier 3 rules for Approved and Completed are unchanged.
+  Tested in a rolled-back transaction: 5 of 5.
+- He will update the Zion data-handling policy later, with other changes; the Zion mail reader stays on meanwhile
+  by his decision.
