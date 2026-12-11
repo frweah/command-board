@@ -95,3 +95,18 @@ Not done in Phase 1
 - Sending addresses set by Francis, 11 Dec: Personal Care from info@zionpersonalcareagency.com; Insurance, Mortgage and
   Tax from contact@axfpro.com; Executive from his own agency address; Zion unchanged. Migration 0010: a test now
   proves one address, so each shared mailbox is proven before use.
+
+## 11 Dec 2026: mail reader
+
+- Migration 0011: `tenant_settings.mail_reader` (groups `agency`, `zion`), off by default, owner only.
+- `/api/mail/sync` lists unread Focused-inbox mail from the last two days in each enabled mailbox and ingests one
+  item per message (sender, subject line, pointer). Automated senders are skipped. 10 new items per run at most.
+  The board calls it every five minutes while open, and on demand. Nothing in a mailbox is changed.
+- Agents read the source email live through the pointer at triage, drafting and review. It is scanned for SSNs,
+  card numbers and (where the entity has the rule) health wording before any model sees it, and is never stored.
+- An item that came from an email pre-fills the Send box with the sender's address and "Re:" for a person to confirm.
+- PCA mailbox: Francis parked the decision on 11 Dec. info@zionpersonalcareagency.com is an unlicensed user
+  account with no inbox; Personal Care sending stays unavailable until he decides.
+- Known limits: the subject line and the triage summary are stored on the item, so some client detail can land
+  there. A reply goes out as a new message, not threaded onto the original. Mail in other folders, or already
+  read, is not picked up. The Zion group is switchable but policy version 2 forbids it until version 3 is adopted.

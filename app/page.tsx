@@ -104,6 +104,7 @@ function Board({ email }: { email: string }) {
   const [boxes, setBoxes] = useState<any>(null);
   const [wr, setWr] = useState<any>(null);
   const [sn, setSn] = useState('');
+  const [mr, setMr] = useState('');
   const [day, setDay] = useState<any>(null);
   const [q, setQ] = useState('');
   const [fActor, setFActor] = useState('All');
@@ -136,6 +137,14 @@ function Board({ email }: { email: string }) {
     });
   }, []);
   useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); }, [load]);
+
+  // New mail is looked for every five minutes while the board is open and the reader is on.
+  const mailOn = Boolean(d?.settings?.mail_reader?.length) && !d?.settings?.agents_paused;
+  useEffect(() => {
+    if (!mailOn) return;
+    const go = async () => { try { const { data } = await supabase.auth.getSession(); const r = await fetch('/api/mail/sync', { method: 'POST', headers: { authorization: 'Bearer ' + (data.session?.access_token || '') } }); const j = await r.json(); if (j.added) load(); } catch { /* next round */ } };
+    go(); const t = setInterval(go, 300000); return () => clearInterval(t);
+  }, [mailOn, load]);
 
   // Agents work as soon as something is waiting on them, while the board is open. One pass at a time.
   const running = useRef(false);
@@ -576,6 +585,16 @@ function Board({ email }: { email: string }) {
                   ? boxes.boxes.map((b: any) => <span key={b.connection + b.address} style={{ fontSize: 14, color: b.ok ? undefined : '#B42318' }} role='status'>{b.address}: {b.ok ? 'reachable, ' + b.unread + ' unread of ' + b.total + ' in the inbox' : b.note}</span>)
                   : <span className='err' style={{ fontSize: 14 }}>{boxes.message}</span>)}
               </div>
+              <div className='box card'><h2 style={{ fontSize: 15 }}>Mail reader</h2>
+                <p className='muted' style={{ fontSize: 14 }}>When on, unread mail in the Focused inbox becomes an item on the board: sender, subject line and a pointer to the message. The AI reads the message itself only while it works on the item, and the message is never copied into the board. Nothing in a mailbox is changed. Newsletters and no-reply senders are skipped.</p>
+                {[['agency', 'Agency mailboxes', 'francis@weahagency.com and contact@axfpro.com'], ['zion', 'Zion Voc Rehab mailboxes', 'service@, office@ and billing@. Your data-handling policy version 2 does not allow this yet: adopt version 3 first']].map(([k, label, note]) => { const on = (d.settings.mail_reader || []).includes(k); return (
+                  <div key={k} className='row' style={{ gap: 10, alignItems: 'center', justifyContent: 'space-between' }}>
+                    <span style={{ fontSize: 14 }}><b>{label}:</b> {on ? 'on' : 'off'}. {note}.</span>
+                    <button className={'btn ' + (on ? 'warn' : 'go')} disabled={!isOwner} title={isOwner ? undefined : 'Only the owner can change this'}
+                      onClick={() => act(supabase.from('tenant_settings').update({ mail_reader: on ? (d.settings.mail_reader || []).filter((g: string) => g !== k) : [...(d.settings.mail_reader || []), k], updated_at: new Date().toISOString() }).eq('tenant_id', d.tenant.id))}>{on ? 'Turn off' : 'Turn on'}</button>
+                  </div>); })}
+                <div className='row' style={{ gap: 10, alignItems: 'center' }}><button className='btn' disabled={!(d.settings.mail_reader || []).length || mr === 'busy'} onClick={async () => { setMr('busy'); try { const j = await authed('/api/mail/sync'); setMr(j.message || ''); load(); } catch { setMr('The check could not run.'); } }}>Check mail now</button>{mr && mr !== 'busy' && <span style={{ fontSize: 14 }} role='status'>{mr}</span>}</div>
+              </div>
               <div className='box card'><h2 style={{ fontSize: 15 }}>Sending</h2>
                 <p className='muted' style={{ fontSize: 14 }}>Off until you turn it on. When on, an approved outside item gets a Send box where you type the recipient; the board never picks one. The rule checks run again on the final words, each item is sent once, and Zion mail leaves only from a zionvocrehab.com mailbox. The kill switch stops sending too.</p>
                 <div className='row' style={{ gap: 10, alignItems: 'center' }}>
@@ -645,7 +664,11 @@ function Details({ item, d, color, update, close, authed, reload }: any) {
   const sFrom = sendAddresses(item.entity, d.conns);
   const sAccount: string = sFrom[0] || '';
   const subj0 = (String(item.draft_output || '').match(/^\s*subject:\s*(.+)/i) || [])[1] || '';
-  const [mail, setMail] = useState({ from: sAccount, to: '', cc: '', subject: subj0.trim() });
+  // An item that came from an email is a reply: code fills in the sender's address and "Re:" for you to confirm.
+  const fromMail = String(item.payload_ref || '').startsWith('mail|');
+  const replyTo = fromMail ? (String(item.source_note || '').match(/<([^<>\s]+@[^<>\s]+)>/) || [])[1] || '' : '';
+  const replySubj = fromMail ? 'Re: ' + String(item.title || '').replace(/^Email from [^:]*:\s*/, '').replace(/^re:\s*/i, '') : '';
+  const [mail, setMail] = useState({ from: sAccount, to: replyTo, cc: '', subject: subj0.trim() || replySubj });
   const [sendState, setSendState] = useState<'' | 'confirm' | 'busy'>('');
   const [sendMsg, setSendMsg] = useState('');
   const wasSent = d.sent.find((s: any) => s.item_id === item.item_id && s.status !== 'failed');
@@ -745,7 +768,7 @@ function Details({ item, d, color, update, close, authed, reload }: any) {
             : <>
                 <div className='col'><label className='lab' htmlFor='sfr'>From</label>
                   <select id='sfr' className='fld' value={mail.from} onChange={(e) => { setMail({ ...mail, from: e.target.value }); setSendState(''); }}>{sFrom.map((a) => <option key={a}>{a}</option>)}</select></div>
-                <div className='col'><label className='lab' htmlFor='sto'>To (you type this; the board never picks a recipient)</label>
+                <div className='col'><label className='lab' htmlFor='sto'>{replyTo ? 'To (filled in from the email this answers; check it)' : 'To (you type this; the board never picks a recipient)'}</label>
                   <input id='sto' className='fld' type='email' value={mail.to} onChange={(e) => { setMail({ ...mail, to: e.target.value }); setSendState(''); }} placeholder='name@example.com' /></div>
                 <div className='col'><label className='lab' htmlFor='scc'>Copy to (optional, commas between addresses)</label>
                   <input id='scc' className='fld' value={mail.cc} onChange={(e) => { setMail({ ...mail, cc: e.target.value }); setSendState(''); }} /></div>
