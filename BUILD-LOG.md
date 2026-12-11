@@ -125,3 +125,10 @@ Not done in Phase 1
   xAI's per-search charges are not counted.
 - First check: Grok answered with a live source; zero data retention reported off. Muse key valid but Meta
   returned a billing error. Image generation (muse-image-1.0) and transcription are not built yet.
+- Meta parked by Francis on 11 Dec (billing on the developer team unresolved; he also bought a Muse Code
+  subscription by mistake, his to cancel). Marketing agent now writes on the Azure model; `MARKETING_MODEL=muse`
+  moves it back. Grok's fact-check runs on all marketing copy either way.
+- Migration 0012 and `/api/watch/run`: a watch list in Settings. Each topic is looked into by Grok with live
+  search on its own schedule (hourly to weekly), two topics per run, every fifteen minutes while the board is
+  open. An item is raised in Needs you only when something is new, at most one per topic per day. Zion Voc Rehab
+  and Personal Care topics are refused.

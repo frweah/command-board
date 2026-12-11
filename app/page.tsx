@@ -106,12 +106,14 @@ function Board({ email }: { email: string }) {
   const [sn, setSn] = useState('');
   const [mr, setMr] = useState('');
   const [pc, setPc] = useState<any>(null);
+  const [wt, setWt] = useState({ topic: '', entity: 'Executive', every_hours: 24 });
+  const [wn, setWn] = useState('');
   const [day, setDay] = useState<any>(null);
   const [q, setQ] = useState('');
   const [fActor, setFActor] = useState('All');
 
   const load = useCallback(async () => {
-    const [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings, conns, fails, standing, people, promo, sent] = await Promise.all([
+    const [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings, conns, fails, standing, people, promo, sent, watches] = await Promise.all([
       supabase.from('tenants').select('*').limit(1),
       supabase.from('entities').select('*').eq('active', true).order('sort'),
       supabase.from('actors').select('*').eq('active', true).order('name'),
@@ -128,12 +130,13 @@ function Board({ email }: { email: string }) {
       supabase.from('members').select('email,role').order('email'),
       supabase.rpc('promotion_candidates'),
       supabase.from('dispatches').select('*').order('created_at', { ascending: false }).limit(25),
+      supabase.from('watches').select('*').order('created_at'),
     ]);
     const bad = [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings].find((r) => r.error);
     if (bad) { setErr(bad.error!.message); return; }
     setD({
       tenant: tenants.data![0], entities: entities.data, actors: actors.data, statuses: statuses.data,
-      transitions: transitions.data, items: items.data, log: log.data, rules: rules.data, feeds: feeds.data, settings: settings.data![0], conns: conns.data || [], standing: standing.data || [], people: people.data || [], promo: promo.data || [], sent: sent.data || [],
+      transitions: transitions.data, items: items.data, log: log.data, rules: rules.data, feeds: feeds.data, settings: settings.data![0], conns: conns.data || [], standing: standing.data || [], people: people.data || [], promo: promo.data || [], sent: sent.data || [], watches: watches.data || [],
       fails: (fails.data || []).reduce((m: Record<string, number>, r: any) => { m[r.item_id] = (m[r.item_id] || 0) + 1; return m; }, {}),
     });
   }, []);
@@ -146,6 +149,14 @@ function Board({ email }: { email: string }) {
     const go = async () => { try { const { data } = await supabase.auth.getSession(); const r = await fetch('/api/mail/sync', { method: 'POST', headers: { authorization: 'Bearer ' + (data.session?.access_token || '') } }); const j = await r.json(); if (j.added) load(); } catch { /* next round */ } };
     go(); const t = setInterval(go, 300000); return () => clearInterval(t);
   }, [mailOn, load]);
+
+  // Watch topics that are due are looked into every fifteen minutes while the board is open.
+  const watchOn = Boolean(d?.watches?.some((w: any) => w.active)) && !d?.settings?.agents_paused;
+  useEffect(() => {
+    if (!watchOn) return;
+    const go = async () => { try { const { data } = await supabase.auth.getSession(); const r = await fetch('/api/watch/run', { method: 'POST', headers: { authorization: 'Bearer ' + (data.session?.access_token || ''), 'content-type': 'application/json' }, body: '{}' }); const j = await r.json(); if (j.ran) load(); } catch { /* next round */ } };
+    const first = setTimeout(go, 20000); const t = setInterval(go, 900000); return () => { clearTimeout(first); clearInterval(t); };
+  }, [watchOn, load]);
 
   // Agents work as soon as something is waiting on them, while the board is open. One pass at a time.
   const running = useRef(false);
@@ -642,8 +653,32 @@ function Board({ email }: { email: string }) {
                 <div className='row' style={{ gap: 10 }}><button className='btn' disabled={mc === 'Checking…'} onClick={checkModel}>Test connection</button>{mc && <span style={{ fontSize: 14 }} role='status'>{mc}</span>}</div>
                 {spend && <p className='muted' style={{ fontSize: 14 }}>Model spend: {spend}.</p>}
               </div>
+              <div className='box card'><h2 style={{ fontSize: 15 }}>Watch list</h2>
+                <p className='muted' style={{ fontSize: 14 }}>Topics the Research agent looks into with live web and X search: a competitor, a program, a rule, an opportunity. It raises an item in Needs you only when something is new. Public information only; findings are not checked by a person.</p>
+                {d.watches.length === 0 && <span className='muted' style={{ fontSize: 14 }}>Nothing is being watched yet.</span>}
+                {d.watches.map((w: any) => (
+                  <div key={w.id} className='box col' style={{ padding: 12, gap: 6 }}>
+                    <span style={{ fontSize: 14 }}><b>{w.topic}</b></span>
+                    <span className='muted' style={{ fontSize: 13 }}>{w.entity} · every {w.every_hours} h · {w.active ? 'on' : 'paused'} · {w.last_run_at ? 'last looked ' + new Date(w.last_run_at).toLocaleString() + (w.last_result ? ': ' + w.last_result : '') : w.last_result || 'not looked at yet'}</span>
+                    <div className='row' style={{ gap: 8 }}>
+                      <button className='btn' style={{ fontSize: 13 }} disabled={wn === 'busy' || !w.active} onClick={async () => { setWn('busy'); try { const j = await authed('/api/watch/run', { id: w.id }); setWn(j.message || ''); load(); } catch { setWn('The look could not run.'); } }}>Look now</button>
+                      <button className='btn' style={{ fontSize: 13 }} onClick={() => act(supabase.from('watches').update({ active: !w.active }).eq('id', w.id))}>{w.active ? 'Pause' : 'Resume'}</button>
+                      <button className='btn warn' style={{ fontSize: 13 }} onClick={() => act(supabase.from('watches').delete().eq('id', w.id))}>Remove</button>
+                    </div>
+                  </div>))}
+                {wn && wn !== 'busy' && <span style={{ fontSize: 14 }} role='status'>{wn}</span>}
+                {wn === 'busy' && <span className='muted' style={{ fontSize: 14 }} role='status'>Looking…</span>}
+                <div className='col' style={{ gap: 8 }}>
+                  <div className='col'><label className='lab' htmlFor='wtt'>What to watch</label><input id='wtt' className='fld' value={wt.topic} onChange={(e) => setWt({ ...wt, topic: e.target.value })} placeholder='Utah Housing down payment assistance program changes' /></div>
+                  <div className='row' style={{ gap: 8, alignItems: 'flex-end' }}>
+                    <div className='col' style={{ flex: '1 1 140px' }}><label className='lab' htmlFor='wte'>Files under</label><select id='wte' className='fld' value={wt.entity} onChange={(e) => setWt({ ...wt, entity: e.target.value })}>{d.entities.filter((e: any) => !['Zion Voc Rehab', 'Personal Care'].includes(e.key)).map((e: any) => <option key={e.key} value={e.key}>{e.label}</option>)}</select></div>
+                    <div className='col' style={{ flex: '1 1 140px' }}><label className='lab' htmlFor='wth'>How often</label><select id='wth' className='fld' value={wt.every_hours} onChange={(e) => setWt({ ...wt, every_hours: Number(e.target.value) })}><option value={1}>Every hour</option><option value={4}>Every 4 hours</option><option value={12}>Twice a day</option><option value={24}>Daily</option><option value={168}>Weekly</option></select></div>
+                    <button className='btn go' disabled={wt.topic.trim().length < 3} onClick={() => { act(supabase.from('watches').insert({ tenant_id: d.tenant.id, topic: wt.topic.trim(), entity: wt.entity, every_hours: wt.every_hours })); setWt({ ...wt, topic: '' }); }}>Add</button>
+                  </div>
+                </div>
+              </div>
               <div className='box card'><h2 style={{ fontSize: 15 }}>Grok and Muse</h2>
-                <p className='muted' style={{ fontSize: 14 }}>Grok (xAI) does research, monitoring and fact-checking with live web and X search. Muse (Meta) writes marketing copy and makes images. Zion Voc Rehab and Personal Care work never goes to either.</p>
+                <p className='muted' style={{ fontSize: 14 }}>Grok (xAI) does research, monitoring and fact-checking with live web and X search. Muse (Meta) is connected but parked until its billing is set up; marketing copy is written on the Azure model and fact-checked by Grok. Zion Voc Rehab and Personal Care work never goes to either.</p>
                 <div><button className='btn' disabled={pc === 'busy'} onClick={async () => { setPc('busy'); try { setPc(await authed('/api/providers-check')); } catch { setPc({ ok: false, message: 'The check could not run.' }); } }}>Test both connections</button></div>
                 {pc === 'busy' && <span className='muted' style={{ fontSize: 14 }} role='status'>Asking both…</span>}
                 {pc && pc !== 'busy' && (pc.ok ? <div className='col' style={{ gap: 4 }} role='status'>

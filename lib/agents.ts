@@ -52,7 +52,9 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
   const pick = (name: any) => assignable.find((a) => String(name || '').startsWith(a));
   // Zion Voc Rehab and Personal Care work stays on the Azure model whatever agent holds it.
   const AZURE_ONLY = ['Zion Voc Rehab', 'Personal Care'];
-  const providerFor = (who: string, entity: string): 'azure' | 'grok' | 'muse' => (AZURE_ONLY.includes(entity) ? 'azure' : who === researcher ? 'grok' : who === marketer ? 'muse' : 'azure');
+  // Marketing copy is written on the Azure model until Meta is set up; set MARKETING_MODEL=muse on the server to move it to Muse.
+  const marketingOn: 'azure' | 'muse' = process.env.MARKETING_MODEL === 'muse' ? 'muse' : 'azure';
+  const providerFor = (who: string, entity: string): 'azure' | 'grok' | 'muse' => (AZURE_ONLY.includes(entity) ? 'azure' : who === researcher ? 'grok' : who === marketer ? marketingOn : 'azure');
   const people = (actors || []).filter((a: any) => a.kind === 'person').map((a: any) => a.name);
   const paused: string[] = settings.paused_entities || [];
 
@@ -137,8 +139,8 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
     const warrants = msToken ? await fetchWarrants(msToken) : null;
     const crm = needsWarrants ? (await crmPayments(authNumbers(text + '\n' + [it.title, it.summary, it.source_note].filter(Boolean).join('\n')))).data : undefined;
     const results = runRules((rules || []) as Rule[], { entity: it.entity, category: it.category, external, channel, draft: text, warrants, crm, itemText: [it.title, it.summary, it.source_note].filter(Boolean).join('\n') });
-    // Marketing copy written by Muse is checked by Grok against current sources before the reviewer sees it.
-    if (provider === 'muse') {
+    // Marketing copy is checked by Grok, a different model from the one that wrote it, against current sources before the reviewer sees it.
+    if (who === marketer && !AZURE_ONLY.includes(it.entity)) {
       const v = await ask(FACT_CHECK, { text, entity: it.entity }, (x) => x?.verdict === 'pass' || x?.verdict === 'issues', 'grok');
       const issues = Array.isArray(v?.issues) ? v.issues.slice(0, 8).map((s: any) => clip(s, 240)) : [];
       results.push(v
