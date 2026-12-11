@@ -103,12 +103,13 @@ function Board({ email }: { email: string }) {
   const [wq, setWq] = useState('');
   const [boxes, setBoxes] = useState<any>(null);
   const [wr, setWr] = useState<any>(null);
+  const [sn, setSn] = useState('');
   const [day, setDay] = useState<any>(null);
   const [q, setQ] = useState('');
   const [fActor, setFActor] = useState('All');
 
   const load = useCallback(async () => {
-    const [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings, conns, fails, standing, people, promo] = await Promise.all([
+    const [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings, conns, fails, standing, people, promo, sent] = await Promise.all([
       supabase.from('tenants').select('*').limit(1),
       supabase.from('entities').select('*').eq('active', true).order('sort'),
       supabase.from('actors').select('*').eq('active', true).order('name'),
@@ -124,12 +125,13 @@ function Board({ email }: { email: string }) {
       supabase.from('standing_approvals').select('*').is('revoked_at', null).order('approved_at', { ascending: false }),
       supabase.from('members').select('email,role').order('email'),
       supabase.rpc('promotion_candidates'),
+      supabase.from('dispatches').select('*').order('created_at', { ascending: false }).limit(25),
     ]);
     const bad = [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings].find((r) => r.error);
     if (bad) { setErr(bad.error!.message); return; }
     setD({
       tenant: tenants.data![0], entities: entities.data, actors: actors.data, statuses: statuses.data,
-      transitions: transitions.data, items: items.data, log: log.data, rules: rules.data, feeds: feeds.data, settings: settings.data![0], conns: conns.data || [], standing: standing.data || [], people: people.data || [], promo: promo.data || [],
+      transitions: transitions.data, items: items.data, log: log.data, rules: rules.data, feeds: feeds.data, settings: settings.data![0], conns: conns.data || [], standing: standing.data || [], people: people.data || [], promo: promo.data || [], sent: sent.data || [],
       fails: (fails.data || []).reduce((m: Record<string, number>, r: any) => { m[r.item_id] = (m[r.item_id] || 0) + 1; return m; }, {}),
     });
   }, []);
@@ -236,9 +238,9 @@ function Board({ email }: { email: string }) {
       setMc(j.ok ? 'Connected: ' + (j.model || 'model') + ' answered in ' + j.ms + ' ms.' : 'Not connected: ' + j.message);
     } catch { setMc('Not connected: the check could not run.'); }
   };
-  const authed = async (url: string) => {
+  const authed = async (url: string, body?: any) => {
     const { data } = await supabase.auth.getSession();
-    const res = await fetch(url, { method: 'POST', headers: { authorization: 'Bearer ' + (data.session?.access_token || '') } });
+    const res = await fetch(url, { method: 'POST', headers: { authorization: 'Bearer ' + (data.session?.access_token || ''), 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
     return res.json();
   };
   const connectGoogle = async () => {
@@ -562,7 +564,7 @@ function Board({ email }: { email: string }) {
                   </div>); })()}
               </div>
               <div className='box card'><h2 style={{ fontSize: 15 }}>Microsoft connections</h2>
-                <p className='muted' style={{ fontSize: 14 }}>Each mailbox account is connected on its own. Mail can be read, drafted and sent; calendar and files are read only. Sending is not switched on yet: the board sends nothing today.</p>
+                <p className='muted' style={{ fontSize: 14 }}>Each mailbox account is connected on its own. Mail can be read, drafted and sent; calendar and files are read only. Sending has its own switch below.</p>
                 {[['microsoft', 'Agency', 'francis@weahagency.com'], ['microsoft-zion', 'Zion Voc Rehab', 'a zionvocrehab.com account']].map(([key, label, who]) => { const c = d.conns.find((x: any) => x.name === key); return (
                   <div key={key} className='row' style={{ gap: 10, alignItems: 'center', justifyContent: 'space-between' }}>
                     <span style={{ fontSize: 14 }}><b>{label}:</b> {c ? 'connected as ' + c.account : 'not connected yet. Sign in as ' + who + '.'}</span>
@@ -573,6 +575,24 @@ function Board({ email }: { email: string }) {
                 {boxes && boxes !== 'busy' && (boxes.ok
                   ? boxes.boxes.map((b: any) => <span key={b.connection + b.address} style={{ fontSize: 14, color: b.ok ? undefined : '#B42318' }} role='status'>{b.address}: {b.ok ? 'reachable, ' + b.unread + ' unread of ' + b.total + ' in the inbox' : b.note}</span>)
                   : <span className='err' style={{ fontSize: 14 }}>{boxes.message}</span>)}
+              </div>
+              <div className='box card'><h2 style={{ fontSize: 15 }}>Sending</h2>
+                <p className='muted' style={{ fontSize: 14 }}>Off until you turn it on. When on, an approved outside item gets a Send box where you type the recipient; the board never picks one. The rule checks run again on the final words, each item is sent once, and Zion mail leaves only from a zionvocrehab.com mailbox. The kill switch stops sending too.</p>
+                <div className='row' style={{ gap: 10, alignItems: 'center' }}>
+                  <button disabled={!isOwner} title={isOwner ? undefined : 'Only the owner can change this'} className={'btn ' + (d.settings.sending_enabled ? 'warn' : 'go')}
+                    onClick={() => act(supabase.from('tenant_settings').update({ sending_enabled: !d.settings.sending_enabled, updated_at: new Date().toISOString() }).eq('tenant_id', d.tenant.id))}>
+                    {d.settings.sending_enabled ? 'Turn sending off' : 'Turn sending on'}</button>
+                  <span className='tag'>{d.settings.sending_enabled ? 'On' : 'Off'}</span>
+                </div>
+                {d.conns.filter((c: any) => c.name.startsWith('microsoft')).map((c: any) => { const done = (d.settings.sending_tested || []).includes(c.name); return (
+                  <div key={c.name} className='row' style={{ gap: 10, alignItems: 'center', justifyContent: 'space-between' }}>
+                    <span style={{ fontSize: 14 }}><b>{c.account}:</b> {done ? 'test passed, ready to send' : 'needs one test before it can send'}</span>
+                    {isOwner && <button className='btn' disabled={!d.settings.sending_enabled || sn === 'busy'} onClick={async () => { setSn('busy'); try { const j = await authed('/api/send', { test: c.name }); setSn(j.message || ''); load(); } catch { setSn('The test could not run.'); } }}>Send a test to me</button>}
+                  </div>); })}
+                {sn && sn !== 'busy' && <span style={{ fontSize: 14 }} role='status'>{sn}</span>}
+                {d.sent.length > 0 && <div className='col' style={{ gap: 4 }}><span className='lab'>Sent from the board</span>
+                  {d.sent.map((s: any) => <span key={s.id} style={{ fontSize: 13, color: s.status === 'sent' ? undefined : '#B42318' }}>{new Date(s.created_at).toLocaleString()} · {s.status === 'sent' ? 'Sent' : s.status === 'failed' ? 'Failed' : 'Unfinished: check the Sent folder'} · {s.kind === 'test' ? 'Test' : s.subject} · {s.from_addr} to {s.to_addr}{s.cc_addr ? ', copy ' + s.cc_addr : ''}{s.crm_note ? ' · CRM: ' + s.crm_note : ''}{s.status === 'failed' && s.detail ? ' · ' + s.detail : ''}</span>)}
+                </div>}
               </div>
               <div className='box card'><h2 style={{ fontSize: 15 }}>Warrants check</h2>
                 <p className='muted' style={{ fontSize: 14 }}>Type one or more authorization numbers to see whether the warrant index or the Zion CRM already shows a payment. This is the same check the agents run before a USOR payment follow-up.</p>
@@ -606,13 +626,31 @@ function Board({ email }: { email: string }) {
           )}
         </div>
 
-        {selected && <Details key={selected.item_id} item={selected} d={d} color={color} update={update} close={() => setSel('')} />}
+        {selected && <Details key={selected.item_id} item={selected} d={d} color={color} update={update} close={() => setSel('')} authed={authed} reload={load} />}
       </div>
     </div>
   );
 }
 
-function Details({ item, d, color, update, close }: any) {
+const SEND_FROM: Record<string, { connection: string; shared: string[] }> = {
+  'Zion Voc Rehab': { connection: 'microsoft-zion', shared: ['office@zionvocrehab.com', 'billing@zionvocrehab.com'] },
+  Insurance: { connection: 'microsoft', shared: [] }, Mortgage: { connection: 'microsoft', shared: [] }, Tax: { connection: 'microsoft', shared: [] }, Executive: { connection: 'microsoft', shared: [] },
+};
+
+function Details({ item, d, color, update, close, authed, reload }: any) {
+  const sf = SEND_FROM[item.entity];
+  const sAccount: string = sf ? d.conns.find((c: any) => c.name === sf.connection)?.account || '' : '';
+  const subj0 = (String(item.draft_output || '').match(/^\s*subject:\s*(.+)/i) || [])[1] || '';
+  const [mail, setMail] = useState({ from: sAccount, to: '', cc: '', subject: subj0.trim() });
+  const [sendState, setSendState] = useState<'' | 'confirm' | 'busy'>('');
+  const [sendMsg, setSendMsg] = useState('');
+  const wasSent = d.sent.find((s: any) => s.item_id === item.item_id && s.status !== 'failed');
+  const doSend = async () => {
+    setSendState('busy'); setSendMsg('');
+    try { const j = await authed('/api/send', { item_id: item.item_id, ...mail }); setSendMsg(j.message || (j.ok ? 'Sent.' : 'Not sent.')); reload(); }
+    catch { setSendMsg('The send could not be confirmed. Check the Sent folder before trying again.'); }
+    setSendState('');
+  };
   const [draft, setDraft] = useState<string>(item.draft_output || '');
   const [reason, setReason] = useState('');
   const [assignee, setAssignee] = useState<string>(item.assigned_executor);
@@ -675,7 +713,7 @@ function Details({ item, d, color, update, close }: any) {
           <div className='col'><span className='lab'>Missing or flagged</span>
             {[...(item.plan.missing_info || []).map((m: string) => 'Missing: ' + m), ...(item.plan.compliance_flags || []).map((m: string) => 'Flag: ' + m)].map((m: string, i: number) => <span key={i} style={{ fontSize: 14, lineHeight: 1.45 }}>{m}</span>)}</div>
         )}
-        {item.plan?.execution?.channel && <div className='col'><span className='lab'>Proposed delivery</span><span style={{ fontSize: 14 }}>{item.plan.execution.channel}{item.plan.execution.recipient_or_target ? ' to ' + item.plan.execution.recipient_or_target : ''}. Nothing is sent from the board yet.</span></div>}
+        {item.plan?.execution?.channel && <div className='col'><span className='lab'>Proposed delivery</span><span style={{ fontSize: 14 }}>{item.plan.execution.channel}{item.plan.execution.recipient_or_target ? ' to ' + item.plan.execution.recipient_or_target : ''}. The recipient is typed by a person when it is sent.</span></div>}
         {(item.source_note || item.payload_ref) && (
           <div className='col'><span className='lab'>Where it came from</span>
             <span style={{ fontSize: 14, lineHeight: 1.45 }}>{item.source_note}{item.payload_ref ? ' Record: ' + item.payload_ref : ''}</span></div>
@@ -693,6 +731,31 @@ function Details({ item, d, color, update, close }: any) {
           {checks.length === 0 && <span className='muted'>No rule checks have run on this item.</span>}
           {checks.map((c) => <div key={c.id} className='check'><b style={{ color: c.passed ? '#067647' : '#B42318' }}>{c.passed ? 'Passed' : 'Failed'}</b><span>{c.description}{c.detail ? ' (' + c.detail + ')' : ''}</span></div>)}
         </div>
+        {item.external && (item.status === 'Approved' || wasSent) && (
+          <div className='box col' style={{ padding: 12, gap: 8 }}>
+            <span className='lab'>Send</span>
+            {wasSent ? <span style={{ fontSize: 14 }}>{wasSent.status === 'sent' ? 'Sent' : 'A send was started and not confirmed. Check the Sent folder'} from {wasSent.from_addr} to {wasSent.to_addr} on {new Date(wasSent.created_at).toLocaleString()}.{wasSent.crm_note ? ' CRM: ' + wasSent.crm_note + '.' : ''}</span>
+            : !d.settings.sending_enabled ? <span className='muted' style={{ fontSize: 14 }}>Sending is switched off. Turn it on in Settings, or send this yourself and mark it Completed.</span>
+            : !sf ? <span className='muted' style={{ fontSize: 14 }}>No sending mailbox is set for {item.entity} yet. Send this yourself and mark it Completed.</span>
+            : !sAccount ? <span className='muted' style={{ fontSize: 14 }}>The mailbox for {item.entity} is not connected. Connect it in Settings.</span>
+            : <>
+                <div className='col'><label className='lab' htmlFor='sfr'>From</label>
+                  <select id='sfr' className='fld' value={mail.from} onChange={(e) => { setMail({ ...mail, from: e.target.value }); setSendState(''); }}>{[sAccount, ...sf.shared].map((a) => <option key={a}>{a}</option>)}</select></div>
+                <div className='col'><label className='lab' htmlFor='sto'>To (you type this; the board never picks a recipient)</label>
+                  <input id='sto' className='fld' type='email' value={mail.to} onChange={(e) => { setMail({ ...mail, to: e.target.value }); setSendState(''); }} placeholder='name@example.com' /></div>
+                <div className='col'><label className='lab' htmlFor='scc'>Copy to (optional, commas between addresses)</label>
+                  <input id='scc' className='fld' value={mail.cc} onChange={(e) => { setMail({ ...mail, cc: e.target.value }); setSendState(''); }} /></div>
+                <div className='col'><label className='lab' htmlFor='ssu'>Subject</label>
+                  <input id='ssu' className='fld' value={mail.subject} onChange={(e) => { setMail({ ...mail, subject: e.target.value }); setSendState(''); }} /></div>
+                {edited && <span className='lab' style={{ color: '#B54708' }}>Save your edit first. The saved draft is what gets sent.</span>}
+                {sendState === 'confirm'
+                  ? <div className='row' style={{ gap: 8 }}><span style={{ fontSize: 14, flex: '1 1 100%' }}>Send from <b>{mail.from}</b> to <b>{mail.to}</b>{mail.cc ? ', copy to ' + mail.cc : ''}? A sent message cannot be recalled.</span>
+                      <button className='btn go' onClick={doSend}>Yes, send it</button><button className='btn' onClick={() => setSendState('')}>Cancel</button></div>
+                  : <div><button className='btn go' disabled={edited || sendState === 'busy' || !mail.to.trim() || !mail.subject.trim()} onClick={() => setSendState('confirm')}>{sendState === 'busy' ? 'Sending…' : 'Send'}</button></div>}
+              </>}
+            {sendMsg && <span style={{ fontSize: 14 }} role='status'>{sendMsg}</span>}
+          </div>
+        )}
         {item.review_notes && <div className='col'><span className='lab'>Reviewer note</span><span style={{ fontSize: 14, lineHeight: 1.45, whiteSpace: 'pre-wrap' }}>{item.review_notes}</span></div>}
         <div className='col' style={{ gap: 6 }}>
           <span className='lab'>History</span>

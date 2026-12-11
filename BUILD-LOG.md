@@ -77,3 +77,18 @@ Not done in Phase 1
 - Owner decision: the board should be able to read, write and send mail, for the agency and for Zion Voc Rehab. Entra app now has Mail.ReadWrite, Mail.ReadWrite.Shared and Files.Read configured, 13 permissions, admin consent granted.
 - Two connections: `microsoft` (agency) and `microsoft-zion`. A Zion connection only accepts a zionvocrehab.com account and the agency one refuses it, so Zion mail cannot go out from the agency address.
 - No sending code exists yet. Earlier decision still stands until changed: the Zion CRM sends and counts billing chases.
+
+## 11 Dec 2026: sending
+
+- Migration 0009: `tenant_settings.sending_enabled` (off by default) and `sending_tested`; table `dispatches`;
+  `dispatch_begin` and `dispatch_end`. The database refuses a send unless the switch is on, the kill switch is off,
+  the item is Approved and marked outside, the sender is the owner or a delegate, and that mailbox connection has
+  passed a test to the owner. One send per item, enforced by a unique index.
+- `lib/send.ts` is the only file that sends. Entity to mailbox is fixed in code; Zion mail leaves only from
+  zionvocrehab.com and nothing else may use that connection. Personal Care and Other have no sending mailbox yet.
+- `/api/send` re-runs the rules on the final subject and body with the payment record read fresh. Seven rules stop
+  a send outright: verify marker, card number, SSN, rate terms, health wording, NMLS line, warrants.
+- A Zion payment follow-up is recorded in the CRM contact log after it is sent, one line per authorization.
+- Tested: 12 database cases in a rolled-back transaction, 11 sender cases, 12 warrants cases.
+- Known limits: a send that Microsoft accepts but the board fails to record stays "unfinished" and blocks a
+  second send until someone checks the Sent folder. `dispatch_end` trusts the caller's word that it sent.

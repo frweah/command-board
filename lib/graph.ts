@@ -1,6 +1,6 @@
 // Server-only. The board's Microsoft connections: a delegated sign-in by the owner for each mailbox account,
 // kept as an encrypted refresh token. Mail can be read, drafted and sent; calendar and files are read-only.
-// Nothing in this file sends mail.
+// Nothing in this file sends mail: that lives in send.ts.
 import * as vault from './vault';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Ev } from './day';
