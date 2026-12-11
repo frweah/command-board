@@ -97,12 +97,13 @@ function Board({ email }: { email: string }) {
   const [spend, setSpend] = useState('');
   const [msNote, setMsNote] = useState('');
   const [gNote, setGNote] = useState('');
+  const [picked, setPicked] = useState<string[]>([]);
   const [day, setDay] = useState<any>(null);
   const [q, setQ] = useState('');
   const [fActor, setFActor] = useState('All');
 
   const load = useCallback(async () => {
-    const [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings, conns] = await Promise.all([
+    const [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings, conns, fails] = await Promise.all([
       supabase.from('tenants').select('*').limit(1),
       supabase.from('entities').select('*').eq('active', true).order('sort'),
       supabase.from('actors').select('*').eq('active', true).order('name'),
@@ -114,12 +115,14 @@ function Board({ email }: { email: string }) {
       supabase.from('feeds').select('*').order('name'),
       supabase.from('tenant_settings').select('*').limit(1),
       supabase.from('connections').select('name,account,updated_at'),
+      supabase.from('check_results').select('item_id').eq('passed', false).eq('superseded', false).eq('severity', 'block'),
     ]);
     const bad = [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings].find((r) => r.error);
     if (bad) { setErr(bad.error!.message); return; }
     setD({
       tenant: tenants.data![0], entities: entities.data, actors: actors.data, statuses: statuses.data,
       transitions: transitions.data, items: items.data, log: log.data, rules: rules.data, feeds: feeds.data, settings: settings.data![0], conns: conns.data || [],
+      fails: (fails.data || []).reduce((m: Record<string, number>, r: any) => { m[r.item_id] = (m[r.item_id] || 0) + 1; return m; }, {}),
     });
   }, []);
   useEffect(() => { load(); const t = setInterval(load, 30000); return () => clearInterval(t); }, [load]);
@@ -380,6 +383,20 @@ function Board({ email }: { email: string }) {
           {view === 'needs' && (
             <>
               {needs.length === 0 && <div className='empty'>Nothing is waiting on you for these filters.</div>}
+              {(() => {
+                const clean = needs.filter((i: Item) => !d.fails[i.item_id]);
+                const chosen = clean.filter((i: Item) => picked.includes(i.item_id));
+                if (clean.length < 2) return null;
+                return (
+                  <div className='row' style={{ gap: 10, alignItems: 'center' }}>
+                    <button className='btn' onClick={() => setPicked(chosen.length === clean.length ? [] : clean.map((i: Item) => i.item_id))}>{chosen.length === clean.length ? 'Clear selection' : 'Select all with no open checks'}</button>
+                    <button className='btn go' disabled={!chosen.length} onClick={async () => {
+                      setErr('');
+                      for (const i of chosen) { const { error } = await supabase.from('work_items').update({ status: i.external ? 'Approved' : 'Completed' }).eq('item_id', i.item_id).eq('status', 'Escalated to Founder'); if (error) { setErr(error.message); break; } }
+                      setPicked([]); await load();
+                    }}>Approve selected ({chosen.length})</button>
+                  </div>);
+              })()}
               {needs.map((i: Item) => (
                 <div key={i.item_id} className='box card'>
                   <div className='meta'><Ent k={i.entity} /><span>{i.category}</span><span>Priority: {i.priority}</span><span>Waiting {age(i.updated_at)}</span></div>
@@ -387,7 +404,12 @@ function Board({ email }: { email: string }) {
                   {i.summary && <div style={{ fontSize: 14, color: '#344054', lineHeight: 1.45 }}>{i.summary}</div>}
                   <div className='muted'>Source: <b style={{ color: 'var(--ink)' }}>{i.source_agent}</b> → Executor: <b style={{ color: 'var(--ink)' }}>{i.assigned_executor}</b> → Reviewer: <b style={{ color: 'var(--ink)' }}>{i.reviewer_agent}</b></div>
                   <div className='row' style={{ gap: 8 }}>
-                    <button className='btn go' onClick={() => update(i.item_id, { status: i.external ? 'Approved' : 'Completed' })}>Approve</button>
+                    {d.fails[i.item_id]
+                      ? <span style={{ fontSize: 14, fontWeight: 600, color: '#B42318', alignSelf: 'center' }}>{d.fails[i.item_id]} rule {d.fails[i.item_id] === 1 ? 'check needs' : 'checks need'} you. Open it to decide.</span>
+                      : <>
+                        <label className='row' style={{ gap: 6, alignItems: 'center', fontSize: 14 }}><input type='checkbox' checked={picked.includes(i.item_id)} onChange={(e) => setPicked(e.target.checked ? [...picked, i.item_id] : picked.filter((x) => x !== i.item_id))} />Select</label>
+                        <button className='btn go' onClick={() => update(i.item_id, { status: i.external ? 'Approved' : 'Completed' })}>Approve</button>
+                      </>}
                     <button className='btn' onClick={() => setSel(i.item_id)}>Open, edit or send back</button>
                   </div>
                 </div>
