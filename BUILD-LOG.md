@@ -55,3 +55,11 @@ Not done in Phase 1
 - Standing approvals: Settings card to approve and revoke templates. A tier 2 draft clears only on an exact template match (`lib/standing.ts`, 10 cases tested). Before this, the reviewer step matched on entity and category alone; no standing approval existed, so nothing cleared that way.
 - A placeholder takes at most 40 characters on one line with no sentence break. It cannot judge what a short value says.
 - Not built: promotion proposals after 20 unedited approvals, delegates, "Sent under standing approval" view (needs dispatch).
+
+## 2026-12-11 Phase 4, part 2: delegates and suggestions
+
+- `agent_ingest` tested (rolled back): ingest and escalate, repeat key, person as agent, missing key, floor, kill switch.
+- Migration 0007: delegates and staff (`member_add`, `member_remove`, owner only, logged). The guard now also requires the owner or a delegate to approve a tier 3 item or lower a tier. Settings, the kill switch, standing approvals and new connections are owner only.
+- Outside messages have a floor of tier 2 (was 3), so a standing approval can apply; Zion "Billing follow-up" is pinned at tier 3. A tier 2 item with no exact template match still goes to the owner.
+- `promotion_candidates()`: suggests a template after `promote_after` (20) unedited approvals of the same entity and category.
+- Database test, rolled back: 18 checks, all as expected.

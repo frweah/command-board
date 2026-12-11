@@ -99,12 +99,13 @@ function Board({ email }: { email: string }) {
   const [gNote, setGNote] = useState('');
   const [picked, setPicked] = useState<string[]>([]);
   const [sa, setSa] = useState({ entity: '', category: '', recipient_class: '', template: '' });
+  const [np, setNp] = useState({ email: '', role: 'delegate' });
   const [day, setDay] = useState<any>(null);
   const [q, setQ] = useState('');
   const [fActor, setFActor] = useState('All');
 
   const load = useCallback(async () => {
-    const [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings, conns, fails, standing] = await Promise.all([
+    const [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings, conns, fails, standing, people, promo] = await Promise.all([
       supabase.from('tenants').select('*').limit(1),
       supabase.from('entities').select('*').eq('active', true).order('sort'),
       supabase.from('actors').select('*').eq('active', true).order('name'),
@@ -118,12 +119,14 @@ function Board({ email }: { email: string }) {
       supabase.from('connections').select('name,account,updated_at'),
       supabase.from('check_results').select('item_id').eq('passed', false).eq('superseded', false).eq('severity', 'block'),
       supabase.from('standing_approvals').select('*').is('revoked_at', null).order('approved_at', { ascending: false }),
+      supabase.from('members').select('email,role').order('email'),
+      supabase.rpc('promotion_candidates'),
     ]);
     const bad = [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings].find((r) => r.error);
     if (bad) { setErr(bad.error!.message); return; }
     setD({
       tenant: tenants.data![0], entities: entities.data, actors: actors.data, statuses: statuses.data,
-      transitions: transitions.data, items: items.data, log: log.data, rules: rules.data, feeds: feeds.data, settings: settings.data![0], conns: conns.data || [], standing: standing.data || [],
+      transitions: transitions.data, items: items.data, log: log.data, rules: rules.data, feeds: feeds.data, settings: settings.data![0], conns: conns.data || [], standing: standing.data || [], people: people.data || [], promo: promo.data || [],
       fails: (fails.data || []).reduce((m: Record<string, number>, r: any) => { m[r.item_id] = (m[r.item_id] || 0) + 1; return m; }, {}),
     });
   }, []);
@@ -203,6 +206,7 @@ function Board({ email }: { email: string }) {
     );
   }
   const { grpOf, color, n, rows, needs, itemById } = derived;
+  const isOwner = d.people.some((p: any) => p.email.toLowerCase() === String(email).toLowerCase() && p.role === 'owner');
   const all: Item[] = d.items;
   const selected: Item | undefined = sel ? itemById[sel] : undefined;
   const staleMs = d.settings.stale_after_minutes * 60000;
@@ -486,7 +490,7 @@ function Board({ email }: { email: string }) {
               <div className='box card'>
                 <h2 style={{ fontSize: 15 }}>Kill switch</h2>
                 <p className='muted' style={{ fontSize: 14 }}>Pauses every agent at once. The database refuses agent writes while it is on.</p>
-                <div><button className={'btn ' + (d.settings.agents_paused ? 'go' : 'warn')}
+                <div><button disabled={!isOwner} title={isOwner ? undefined : 'Only the owner can use the kill switch'} className={'btn ' + (d.settings.agents_paused ? 'go' : 'warn')}
                   onClick={() => act(supabase.from('tenant_settings').update({ agents_paused: !d.settings.agents_paused, updated_at: new Date().toISOString() }).eq('tenant_id', d.tenant.id))}>
                   {d.settings.agents_paused ? 'Resume all agents' : 'Pause all agents'}</button></div>
               </div>
@@ -503,12 +507,19 @@ function Board({ email }: { email: string }) {
                   <div key={x.id} className='box col' style={{ padding: 12, gap: 6 }}>
                     <div className='row' style={{ justifyContent: 'space-between', alignItems: 'center' }}>
                       <b style={{ fontSize: 14 }}>{x.entity} · {x.category} · to {x.recipient_class}</b>
-                      <button className='btn warn' style={{ fontSize: 13 }} onClick={() => act(supabase.from('standing_approvals').update({ revoked_at: new Date().toISOString() }).eq('id', x.id))}>Revoke</button>
+                      {isOwner && <button className='btn warn' style={{ fontSize: 13 }} onClick={() => act(supabase.from('standing_approvals').update({ revoked_at: new Date().toISOString() }).eq('id', x.id))}>Revoke</button>}
                     </div>
                     <span style={{ fontSize: 13, whiteSpace: 'pre-wrap', color: '#344054' }}>{x.template}</span>
                     <span className='muted' style={{ fontSize: 12 }}>Approved by {x.approved_by} · {x.approved_at ? new Date(x.approved_at).toLocaleDateString() : ''}</span>
                   </div>
                 ))}
+                {d.promo.map((c: any) => (
+                  <div key={c.entity + c.category} className='box row' style={{ padding: 12, justifyContent: 'space-between', alignItems: 'center', borderColor: '#175CD3' }}>
+                    <span style={{ fontSize: 14 }}>You have approved <b>{c.approvals}</b> “{c.category}” messages for {c.entity} without editing them. A template would let these clear without you.</span>
+                    <button className='btn' onClick={() => setSa({ entity: c.entity, category: c.category, recipient_class: '', template: itemById[c.last_item]?.draft_output || '' })}>Start a template from the last one</button>
+                  </div>
+                ))}
+                {isOwner && <>
                 <div className='row' style={{ gap: 8 }}>
                   <div className='col'><label className='lab' htmlFor='sae'>Entity</label>
                     <select id='sae' className='fld' value={sa.entity} onChange={(e) => setSa({ ...sa, entity: e.target.value })}><option value=''>Choose…</option>{d.entities.map((e: any) => <option key={e.key} value={e.key}>{e.label}</option>)}</select></div>
@@ -519,6 +530,24 @@ function Board({ email }: { email: string }) {
                   <textarea id='sat' className='fld' rows={4} value={sa.template} onChange={(e) => setSa({ ...sa, template: e.target.value })} placeholder={'Hello {name},\n\nThis confirms your appointment on {date} at {time}.'} /></div>
                 <div><button className='btn' disabled={!sa.entity || !sa.category.trim() || !sa.recipient_class.trim() || !sa.template.trim()}
                   onClick={async () => { await act(supabase.from('standing_approvals').insert({ tenant_id: d.tenant.id, entity: sa.entity, category: sa.category.trim(), recipient_class: sa.recipient_class.trim(), template: sa.template, approved_by: email, approved_at: new Date().toISOString() })); setSa({ entity: '', category: '', recipient_class: '', template: '' }); }}>Approve this template</button></div>
+                </>}
+              </div>
+              <div className='box card'><h2 style={{ fontSize: 15 }}>People</h2>
+                <p className='muted' style={{ fontSize: 14 }}>A delegate can approve what you can. Staff can see the board, capture, edit and send back, but cannot approve a tier 3 item, lower a tier or change settings.</p>
+                {d.people.map((p: any) => (
+                  <div key={p.email} className='row' style={{ justifyContent: 'space-between', alignItems: 'center', fontSize: 14 }}>
+                    <span>{p.email}</span>
+                    <span className='row' style={{ gap: 8, alignItems: 'center' }}><span className='tag'>{p.role === 'owner' ? 'Owner' : p.role === 'delegate' ? 'Delegate' : 'Staff'}</span>
+                      {isOwner && p.role !== 'owner' && <button className='btn warn' style={{ fontSize: 13 }} onClick={() => act(supabase.rpc('member_remove', { p_email: p.email }))}>Remove</button>}</span>
+                  </div>
+                ))}
+                {isOwner && (
+                  <div className='row' style={{ gap: 8, alignItems: 'flex-end' }}>
+                    <div className='col' style={{ flex: '1 1 220px' }}><label className='lab' htmlFor='npe'>Email they sign in with</label><input id='npe' className='fld' type='email' value={np.email} onChange={(e) => setNp({ ...np, email: e.target.value })} /></div>
+                    <div className='col'><label className='lab' htmlFor='npr'>Role</label><select id='npr' className='fld' value={np.role} onChange={(e) => setNp({ ...np, role: e.target.value })}><option value='delegate'>Delegate</option><option value='staff'>Staff</option></select></div>
+                    <button className='btn' disabled={!/^\S+@\S+\.\S+$/.test(np.email.trim())} onClick={async () => { await act(supabase.rpc('member_add', { p_email: np.email.trim(), p_role: np.role })); setNp({ email: '', role: 'delegate' }); }}>Add</button>
+                  </div>
+                )}
               </div>
               <div className='box card'><h2 style={{ fontSize: 15 }}>Google Calendar connection</h2>
                 <p className='muted' style={{ fontSize: 14 }}>Read-only, main calendar. Events are shown on Executive Day and are not stored.</p>
