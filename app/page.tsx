@@ -92,6 +92,7 @@ function Board({ email }: { email: string }) {
   const [fPriority, setFPriority] = useState('All');
   const [sel, setSel] = useState<string>('');
   const [cap, setCap] = useState('');
+  const [mc, setMc] = useState('');
   const [q, setQ] = useState('');
   const [fActor, setFActor] = useState('All');
 
@@ -169,6 +170,15 @@ function Board({ email }: { email: string }) {
     setCap('');
     act(supabase.from('work_items').insert({ tenant_id: d.tenant.id, entity: 'Executive', category: 'Captured', title, source_agent: 'You', source_note: 'Typed into the capture box.' }));
   };
+  const checkModel = async () => {
+    setMc('Checking…');
+    try {
+      const { data } = await supabase.auth.getSession();
+      const res = await fetch('/api/model-check', { method: 'POST', headers: { authorization: 'Bearer ' + (data.session?.access_token || '') } });
+      const j = await res.json();
+      setMc(j.ok ? 'Connected: ' + (j.model || 'model') + ' answered in ' + j.ms + ' ms.' : 'Not connected: ' + j.message);
+    } catch { setMc('Not connected: the check could not run.'); }
+  };
   const update = (id: string, patch: any) => act(supabase.from('work_items').update(patch).eq('item_id', id));
 
   const ql = q.trim().toLowerCase();
@@ -195,6 +205,7 @@ function Board({ email }: { email: string }) {
           <p className='muted' style={{ fontSize: 14 }}>One queue across every entity. Agents draft, rules and a reviewer check, you approve anything that leaves the building.</p>
         </div>
         <div className='col' style={{ flex: '1 1 380px', maxWidth: 520, gap: 6 }}>
+          <div className='row' style={{ justifyContent: 'flex-end', gap: 8, fontSize: 13 }}><span className='muted'>{email}</span><button className='btn' onClick={() => supabase.auth.signOut()}>Sign out</button></div>
           <label className='lab' htmlFor='cap'>Capture a thought or task, any time</label>
           <div className='row' style={{ gap: 8, flexWrap: 'nowrap' }}>
             <input id='cap' className='fld' style={{ flex: 1, minWidth: 0 }} value={cap} placeholder='Type it here. It lands on the board at once.'
@@ -377,9 +388,9 @@ function Board({ email }: { email: string }) {
               <div className='box card'><h2 style={{ fontSize: 15 }}>Rule checks</h2>
                 {d.rules.map((r: any) => <div key={r.id} className='row' style={{ justifyContent: 'space-between', fontSize: 14, gap: 8 }}><span><b>{r.entity}:</b> {r.description}</span><span className='tag'>{r.severity === 'block' ? 'Blocks' : 'Flags'}</span></div>)}
               </div>
-              <div className='box card'><h2 style={{ fontSize: 15 }}>Signed in</h2>
-                <p style={{ fontSize: 14 }}>{email}</p>
-                <div><button className='btn' onClick={() => supabase.auth.signOut()}>Sign out</button></div>
+              <div className='box card'><h2 style={{ fontSize: 15 }}>AI model</h2>
+                <p className='muted' style={{ fontSize: 14 }}>Checks that the board can reach the model with the key saved on the server.</p>
+                <div className='row' style={{ gap: 10 }}><button className='btn' disabled={mc === 'Checking…'} onClick={checkModel}>Test connection</button>{mc && <span style={{ fontSize: 14 }} role='status'>{mc}</span>}</div>
               </div>
             </>
           )}
