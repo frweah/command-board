@@ -216,3 +216,11 @@ Not done in Phase 1
 - Migration 0022: a tier floor for Zion Voc Rehab / "Payment follow-up". The existing floor named only "Billing
   follow-up", which does not match the new template's category, so a payment chase would have sat at tier 2 and
   could have cleared on a template match. It now needs the owner, like the billing floor beside it.
+- Migration 0023, approved by the owner: `tier_floor` now treats a row naming an exact category as more specific
+  than a wildcard row for the same business, instead of taking the strictest of both. Nothing the owner has not
+  named changes, because the wildcard row is still the fallback, and an outside message is still tier 2 at least.
+  With it, one exemption: Tax / "Appointment confirmation" at tier 2. Checked before and after against 15
+  scenarios; exactly one changed (Tax / Appointment confirmation, 3 to 2). Tax research, tax returns, quotes and
+  plain Tax email stay at 3, Insurance and Mortgage appointment confirmations stay at 3, and Zion is untouched.
+  Note for later: a row with a low tier on a licensed category would now override the wildcard, so these rows
+  decide real exposure and are worth reading before any are added.
