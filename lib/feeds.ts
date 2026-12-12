@@ -26,7 +26,7 @@ export async function boardSnapshot(sb: SupabaseClient, tenant: string, settings
       .in('status', ['Completed', 'Filed']).gte('updated_at', new Date(Date.now() - 7 * 864e5).toISOString()).limit(500),
     sb.from('routines').select('title,agent,entity,every_hours,active,last_run_at,last_result').eq('tenant_id', tenant),
     sb.from('watches').select('topic,active,last_run_at').eq('tenant_id', tenant),
-    sb.from('connections').select('name,account,status').eq('tenant_id', tenant),
+    sb.from('connections').select('name,account,updated_at').eq('tenant_id', tenant),
     sb.rpc('spend_board', { p_days: 7 }),
   ]);
   const items = open || [];
@@ -45,8 +45,8 @@ export async function boardSnapshot(sb: SupabaseClient, tenant: string, settings
       + (r.last_run_at ? 'last raised ' + stamp(r.last_run_at) + '. ' : 'never raised. ') + clip(r.last_result, 120)).join('\n') || '- none'),
     'WATCH LIST: ' + ((watches || []).length ? (watches || []).map((w: any) => w.topic + (w.active ? '' : ' (paused)')).join('; ') : 'empty — nothing is being monitored.'),
     'WHAT THE BOARD CAN REACH: mail reading is ' + ((settings.mail_reader || []).length ? 'on for ' + (settings.mail_reader || []).join(' and ') : 'off')
-      + '; sending is ' + (settings.sending_enabled ? 'on' : 'off') + '; connected accounts — ' + ((conns || []).map((c: any) => c.name + ' (' + (c.account || c.status) + ')').join(', ') || 'none') + '.',
-    'SPENDING: $' + Number(money.today || 0).toFixed(2) + ' today of a $' + Number(settings.daily_spend_cap_usd).toFixed(2) + ' cap; $' + Number(money.total || 0).toFixed(2) + ' over ' + (money.days || 7) + ' days across ' + (money.calls || 0) + ' model calls.'
+      + '; sending is ' + (settings.sending_enabled ? 'on' : 'off') + '; connected accounts — ' + ((conns || []).map((c: any) => c.name + (c.account ? ' as ' + c.account : '')).join(', ') || 'none recorded') + '.',
+    'SPENDING, as read at ' + stamp(new Date()) + ' (this run adds to it, so the live figure will be a little higher): $' + Number(money.today || 0).toFixed(2) + ' today of a $' + Number(settings.daily_spend_cap_usd).toFixed(2) + ' cap; $' + Number(money.total || 0).toFixed(2) + ' over ' + (money.days || 7) + ' days across ' + (money.calls || 0) + ' model calls.'
       + (Array.isArray(money.by_actor) && money.by_actor.length ? ' By agent — ' + money.by_actor.slice(0, 6).map((a: any) => a.name + ' $' + Number(a.cost).toFixed(2)).join(', ') + '.' : ''),
   ].join('\n\n');
 }
@@ -71,7 +71,9 @@ export async function adminDigest(sb: SupabaseClient, tenant: string, settings: 
   const mail = (open || []).filter((i: any) => i.category === 'Email');
   const other = (open || []).filter((i: any) => i.category !== 'Email');
   const on = settings.mail_reader || [];
-  const read = BOXES.filter((b) => on.includes(b.group)).map((b) => (b.box === 'me' ? b.connection + ' own inbox' : b.box));
+  const { data: conns } = await sb.from('connections').select('name,account').eq('tenant_id', tenant);
+  const addressOf = (b: any) => (b.box !== 'me' ? b.box : (conns || []).find((c: any) => c.name === b.connection)?.account || b.connection + ' (address not recorded)');
+  const read = BOXES.filter((b) => on.includes(b.group)).map(addressOf);
   const line = (i: any) => '- ' + clip(i.title, 140) + ' — ' + i.status + ', ' + (hours(i.created_at) || 0) + 'h old'
     + (i.priority !== 'Normal' ? ', ' + i.priority.toLowerCase() : '') + (i.source_note ? '\n  ' + clip(i.source_note, 160) : '');
   return [

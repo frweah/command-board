@@ -199,3 +199,7 @@ Not done in Phase 1
   mail items still open with their age and source, the mailboxes actually connected, how many were filed in the last
   24 hours, and the Outlook calendar for the next two days. A feed is pinned to its entity by a check constraint.
   Neither feed carries draft text; both tell the agent to report gaps rather than guess.
+- Fixed on first run: `boardSnapshot` selected a `status` column that `connections` does not have, so the read
+  failed and the first owner brief stated that no accounts were connected, which was false. The feed now reads
+  name and account, the admin digest resolves each mailbox to its real address instead of saying "own inbox", and
+  the spending line carries the time it was read, since the run itself adds to the total.
