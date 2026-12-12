@@ -232,3 +232,16 @@ Not done in Phase 1
   Responses API), and if it did, or if the answer was still too long to store whole, the item gets a failed
   `draft_incomplete` check that no redraft can clear, so it reaches the owner marked as a part rather than passing
   review as a finished answer. The real fix for genuinely long work is sectioned output, which is not built.
+- Mailbox cleanup (11 Dec 2026), two steps and never one. `/api/mail/cleanup` with `{propose:true}` reads 30 days
+  of the connected inboxes and raises ONE item in Needs you listing the mail it believes is junk; with `{item}` it
+  moves exactly that approved list to Deleted Items, where Outlook keeps it recoverable. There is no permanent
+  delete anywhere in the path, and the route refuses an item that is not Approved.
+  `lib/cleanup.ts` decides junk by sender and subject pattern with no model involved, so it is deterministic and
+  free. It returns three answers: junk (offered), ask (automated but touching money, access or a deadline — never
+  offered, named for the owner instead) and keep (left alone). Unread mail, attachments and government senders are
+  always kept. Checked against 21 real messages from the owner's inbox: 9 junk, 3 ask, 9 keep, with no unsafe call.
+  The three held back were a card fraud alert and two Stripe notices, one of which reported a real domain failure —
+  which is why a sender-pattern-only rule was rejected.
+  Measured, not assumed: on that sample the junk share is about 43%, and about 25% once the board's own test
+  messages are excluded, against the 90% the owner expected. The job-search noise that makes up much of it arrives
+  at agency84115@outlook.com and the Gmail accounts, which the board does not read.

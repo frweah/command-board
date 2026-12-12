@@ -114,6 +114,7 @@ function Board({ email }: { email: string }) {
   const [rt, setRt] = useState({ agent: '', title: '', instruction: '', every_hours: 168, entity: 'Executive' });
   const [rn, setRn] = useState('');
   const [un, setUn] = useState<{ ready: boolean; message: string } | null>(null);
+  const [cl, setCl] = useState('');
   useEffect(() => { (async () => { try { const { data } = await supabase.auth.getSession(); const r = await fetch('/api/unattended', { headers: { authorization: 'Bearer ' + (data.session?.access_token || '') } }); const j = await r.json(); if (j.ok) setUn({ ready: j.ready, message: j.message }); } catch { /* shown as unknown */ } })(); }, []);
   const [day, setDay] = useState<any>(null);
   const [q, setQ] = useState('');
@@ -742,6 +743,14 @@ function Board({ email }: { email: string }) {
                   <div><button className='btn go' disabled={!rt.agent || rt.title.trim().length < 3 || rt.instruction.trim().length < 10} onClick={() => { act(supabase.from('routines').insert({ tenant_id: d.tenant.id, agent: rt.agent, title: rt.title.trim(), instruction: rt.instruction.trim(), every_hours: rt.every_hours, entity: rt.entity })); setRt({ ...rt, title: '', instruction: '' }); }}>Add routine</button></div>
                 </div>}
               </div>
+              <div className='box card'><h2 style={{ fontSize: 15 }}>Mailbox cleanup</h2>
+                <p className='muted' style={{ fontSize: 14 }}>Reads the last 30 days of the connected inboxes and lists the mail that looks like junk — job board notices, applicant systems, webinar invitations, the board's own test copies. Sender and subject patterns decide it, with no AI involved, so it costs nothing.</p>
+                <p className='muted' style={{ fontSize: 14 }}>Unread mail, anything with an attachment, anything from a government address and anything whose subject touches money, access or a deadline are never offered. The list arrives in Needs you; approving it moves those messages to Deleted Items, where Outlook keeps them recoverable for about 30 days. Nothing is ever deleted outright.</p>
+                <div className='row' style={{ gap: 8, alignItems: 'center' }}>
+                  <button className='btn go' disabled={cl === 'busy'} onClick={async () => { setCl('busy'); try { const j = await authed('/api/mail/cleanup', { propose: true }); setCl(j.message || ''); load(); } catch { setCl('It could not be run.'); } }}>Look for junk now</button>
+                  {cl && cl !== 'busy' && <span className='muted' style={{ fontSize: 13 }}>{cl}</span>}
+                </div>
+              </div>
               <div className='box card'><h2 style={{ fontSize: 15 }}>Spending</h2>
                 <p className='muted' style={{ fontSize: 14 }}>What the agents cost. Reading mail, the database and the hosting are free; every cent here is a model call. The cap stops the agents for the rest of the day when the day's total reaches it.</p>
                 {!d.spend || !d.spend.calls ? <span className='muted' style={{ fontSize: 14 }}>Nothing recorded yet. Spending is counted per call from now on.</span> : <>
@@ -839,6 +848,7 @@ function Details({ item, d, color, update, close, authed, reload }: any) {
   const [sendState, setSendState] = useState<'' | 'confirm' | 'busy'>('');
   const [sendMsg, setSendMsg] = useState('');
   const wasSent = d.sent.find((s: any) => s.item_id === item.item_id && s.status !== 'failed');
+  const [cln, setCln] = useState('');
   const doSend = async () => {
     setSendState('busy'); setSendMsg('');
     try { const j = await authed('/api/send', { item_id: item.item_id, ...mail }); setSendMsg(j.message || (j.ok ? 'Sent.' : 'Not sent.')); reload(); }
@@ -926,6 +936,19 @@ function Details({ item, d, color, update, close, authed, reload }: any) {
           {checks.length === 0 && <span className='muted'>No rule checks have run on this item.</span>}
           {checks.map((c) => <div key={c.id} className='check'><b style={{ color: c.passed ? '#067647' : '#B42318' }}>{c.passed ? 'Passed' : 'Failed'}</b><span>{c.description}{c.detail ? ' (' + c.detail + ')' : ''}</span></div>)}
         </div>
+        {item.category === 'Mailbox cleanup' && (
+          <div className='col' style={{ gap: 6 }}>
+            <span className='lab'>Carry out the cleanup</span>
+            {item.plan?.cleanup_done
+              ? <span style={{ fontSize: 14 }}>Moved {item.plan.cleanup_done.moved} to Deleted Items on {new Date(item.plan.cleanup_done.at).toLocaleString()}{item.plan.cleanup_done.failed ? '. ' + item.plan.cleanup_done.failed + ' could not be moved.' : '.'} They stay recoverable in Outlook for about 30 days.</span>
+              : item.status === 'Approved'
+                ? <div className='row' style={{ gap: 8, alignItems: 'center' }}>
+                    <button className='btn go' disabled={cln === 'busy'} onClick={async () => { setCln('busy'); try { const j = await authed('/api/mail/cleanup', { item: item.item_id }); setCln(j.message || ''); reload(); } catch { setCln('It could not be carried out.'); } }}>Move {(item.plan?.cleanup || []).length} to Deleted Items</button>
+                    {cln && cln !== 'busy' && <span className='muted' style={{ fontSize: 13 }}>{cln}</span>}
+                  </div>
+                : <span className='muted' style={{ fontSize: 14 }}>Approve this item to move the {(item.plan?.cleanup || []).length} listed messages to Deleted Items. Nothing moves until you do.</span>}
+          </div>
+        )}
         {item.external && (item.status === 'Approved' || wasSent) && (
           <div className='box col' style={{ padding: 12, gap: 8 }}>
             <span className='lab'>Send</span>

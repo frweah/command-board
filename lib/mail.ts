@@ -50,3 +50,37 @@ export async function readMessage(token: string, box: string, id: string): Promi
   return ['From: ' + who(m.from), 'To: ' + (m.toRecipients || []).map(who).join(', '), (m.ccRecipients || []).length ? 'Cc: ' + m.ccRecipients.map(who).join(', ') : '',
     'Received: ' + m.receivedDateTime, 'Subject: ' + (m.subject || ''), '', String(m.body?.content || '').replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim().slice(0, 6000)].filter((x) => x !== '').join('\n');
 }
+
+export type InboxMail = { id: string; subject: string; fromName: string; fromAddress: string; received: string; read: boolean; attach: boolean };
+
+// Everything in the inbox since a date, automated senders included. For the cleanup proposal, which has to see
+// the junk in order to offer it. Nothing here changes a mailbox.
+export async function listInbox(token: string, box: string, since: Date, top = 100): Promise<InboxMail[] | null> {
+  const out: InboxMail[] = [];
+  let url: string | null = base(box) + '/mailFolders/inbox/messages?' + new URLSearchParams({
+    $filter: 'receivedDateTime ge ' + since.toISOString(), $orderby: 'receivedDateTime desc', $top: '50',
+    $select: 'id,subject,from,receivedDateTime,isRead,hasAttachments',
+  }).toString();
+  while (url && out.length < top) {
+    const res: Response = await fetch(url, { headers: { authorization: 'Bearer ' + token } });
+    if (!res.ok) return out.length ? out : null;
+    const j: any = await res.json();
+    for (const m of j.value || []) {
+      if (!m.from?.emailAddress?.address) continue;
+      out.push({ id: m.id, subject: String(m.subject || '(no subject)').slice(0, 200),
+        fromName: String(m.from.emailAddress.name || '').slice(0, 80), fromAddress: String(m.from.emailAddress.address).toLowerCase(),
+        received: m.receivedDateTime, read: Boolean(m.isRead), attach: Boolean(m.hasAttachments) });
+    }
+    url = j['@odata.nextLink'] || null;
+  }
+  return out.slice(0, top);
+}
+
+// Moves one message to Deleted Items, where Outlook keeps it recoverable. Never a permanent delete.
+export async function moveToDeleted(token: string, box: string, id: string): Promise<boolean> {
+  const res = await fetch(base(box) + '/messages/' + encodeURIComponent(id) + '/move', {
+    method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    body: JSON.stringify({ destinationId: 'deleteditems' }),
+  });
+  return res.ok;
+}
