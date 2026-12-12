@@ -213,3 +213,6 @@ Not done in Phase 1
 - Known blocker, for the owner: `tier_floors` holds Insurance, Mortgage and Tax at tier 3 for every category, and
   `tier_floor` takes the highest matching row, so an Axiom appointment confirmation can never clear at tier 2 as
   the floors stand. Letting it through means changing that function or that row, which is the owner's call.
+- Migration 0022: a tier floor for Zion Voc Rehab / "Payment follow-up". The existing floor named only "Billing
+  follow-up", which does not match the new template's category, so a payment chase would have sat at tier 2 and
+  could have cleared on a template match. It now needs the owner, like the billing floor beside it.
