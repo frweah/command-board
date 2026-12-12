@@ -192,3 +192,10 @@ Not done in Phase 1
   daily total that the spend cap reads, so the cap is unchanged. `spend_board(days)` returns the window's totals by
   day, agent, kind of work, model and item. New Spending card in Settings, and each item's own cost in its details.
 - The runner's sign-in is cached for the life of the instance, so scheduled runs stop opening a session per call.
+- Migration 0019: two more routine feeds, built in `lib/feeds.ts` and read live at the step.
+  `board_snapshot` (CEO agent, Executive, daily) gives the board's own state: open work by business and status,
+  what is waiting on the owner, what is stuck, what finished in seven days, routine and watch health, what the
+  board can reach, and the week's spending by agent. `admin_digest` (Admin agent, Executive, twice daily) gives the
+  mail items still open with their age and source, the mailboxes actually connected, how many were filed in the last
+  24 hours, and the Outlook calendar for the next two days. A feed is pinned to its entity by a check constraint.
+  Neither feed carries draft text; both tell the agent to report gaps rather than guess.

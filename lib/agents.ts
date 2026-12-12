@@ -8,6 +8,7 @@ import { graphToken } from './graph';
 import { fetchWarrants, authNumbers } from './warrants';
 import { crmPayments, crmNextSteps } from './crm';
 import { zionWorkContext } from './zionfeed';
+import { boardSnapshot, adminDigest } from './feeds';
 import { standingFor, type Standing } from './standing';
 import { parseRef, readMessage, groupOf } from './mail';
 import { askGrok, askMuse, XAI_RATE, XAI_LIGHT_RATE, XAI_LIGHT_MODEL, MUSE_RATE } from './providers';
@@ -131,6 +132,8 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
         if (!got.rows) return { context: 'The Zion CRM could not be read just now (' + (got.why || 'no answer') + '). Say so plainly and list nothing: do not guess what is due.', text: '' };
         return { context: zionWorkContext(got.rows), text: '' };
       }
+      if (rt?.[0]?.feed === 'board_snapshot') return { context: await boardSnapshot(sb, tenant, settings), text: '' };
+      if (rt?.[0]?.feed === 'admin_digest') return { context: await adminDigest(sb, tenant, settings), text: '' };
       return { context: noContext, text: '' };
     }
     const ref = parseRef(it.payload_ref);
