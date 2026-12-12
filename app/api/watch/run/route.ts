@@ -33,7 +33,7 @@ export async function POST(req: Request) {
     const a = await askGrok(WATCH, JSON.stringify({ topic: w.topic, since: w.last_run_at, today }), true, 1500, XAI_LIGHT_MODEL);
     if (a.inTok || a.outTok) {
       spent += (a.inTok * XAI_RATE.input + a.outTok * XAI_RATE.output) / 1e6;
-      await m.sb.rpc('record_usage', { p_tenant: s.tenant_id, p_in: Math.round(a.inTok * XAI_RATE.input / RATE.input), p_out: Math.round(a.outTok * XAI_RATE.output / RATE.output) });
+      await m.sb.rpc('record_call', { p_tenant: s.tenant_id, p_in: a.inTok, p_out: a.outTok, p_cost: (a.inTok * XAI_RATE.input + a.outTok * XAI_RATE.output) / 1e6, p_az_in: Math.round(a.inTok * XAI_RATE.input / RATE.input), p_az_out: Math.round(a.outTok * XAI_RATE.output / RATE.output), p_item: null, p_actor: 'Watch list', p_purpose: 'watch', p_provider: 'grok-light' });
     }
     let j: any = null;
     if (a.ok) { try { const t = a.text; j = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); } catch { j = null; } }

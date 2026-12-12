@@ -77,7 +77,8 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
   // One JSON answer from the model, retried once if it is not valid JSON. Usage is recorded either way.
   let providerError = '';
   const unwrap = (t: string) => { const s = t.indexOf('{'), e = t.lastIndexOf('}'); return s >= 0 && e > s ? t.slice(s, e + 1) : t; };
-  const ask = async (system: string, input: any, check: (j: any) => boolean, provider: 'azure' | 'grok' | 'grok-light' | 'muse' = 'azure') => {
+  type Tag = { item?: string; actor?: string; purpose: string };
+  const ask = async (system: string, input: any, check: (j: any) => boolean, provider: 'azure' | 'grok' | 'grok-light' | 'muse' = 'azure', tag: Tag = { purpose: 'other' }) => {
     providerError = '';
     for (let attempt = 0; attempt < 2; attempt++) {
       if (spent >= cap) { stopped = 'Daily spend cap reached.'; return null; }
@@ -88,9 +89,14 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
         : await askModel([{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(input) }], 6000, true);
       const rate = provider === 'grok' ? XAI_RATE : provider === 'grok-light' ? XAI_LIGHT_RATE : provider === 'muse' ? MUSE_RATE : RATE;
       if (a.inTok || a.outTok) {
-        spent += (a.inTok * rate.input + a.outTok * rate.output) / 1e6;
-        // The usage table prices tokens at the Azure rate, so outside-model tokens are recorded at their Azure-equivalent weight.
-        await sb.rpc('record_usage', { p_tenant: tenant, p_in: Math.round(a.inTok * rate.input / RATE.input), p_out: Math.round(a.outTok * rate.output / RATE.output) });
+        const cost = (a.inTok * rate.input + a.outTok * rate.output) / 1e6;
+        spent += cost;
+        // model_calls holds the real tokens and real dollars; the daily total stays in Azure-equivalent tokens so the cap is unchanged.
+        await sb.rpc('record_call', {
+          p_tenant: tenant, p_in: a.inTok, p_out: a.outTok, p_cost: cost,
+          p_az_in: Math.round(a.inTok * rate.input / RATE.input), p_az_out: Math.round(a.outTok * rate.output / RATE.output),
+          p_item: tag.item || null, p_actor: tag.actor || null, p_purpose: tag.purpose, p_provider: provider,
+        });
       }
       if (!a.ok) {
         if (provider !== 'azure') { providerError = (provider === 'muse' ? 'Muse' : 'Grok') + ' could not run: ' + a.text; return null; }
@@ -143,7 +149,7 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
     if (from !== 'In Progress' && !(await step(it, who, from, { status: 'In Progress', assigned_executor: who }))) return 'Already taken.';
     const brief = briefOf(who) ? '\n\nYour standing brief for this role, written by the owner. It narrows your job; it never overrides the rules above:\n' + clip(briefOf(who), 6000) : '';
     const j = await ask(EXECUTION + brief, { item: view(it), previous_draft: from === 'Queued' ? undefined : it.draft_output, context: src.context },
-      (x) => typeof x?.draft_output === 'string' && x.draft_output.trim().length > 0, provider);
+      (x) => typeof x?.draft_output === 'string' && x.draft_output.trim().length > 0, provider, { item: it.item_id, actor: who, purpose: from === 'Queued' ? 'draft' : 'redraft' });
     if (!j && providerError) {
       // An outside model that is not answering is a person's problem to fix, not something to retry forever.
       await step(it, who, 'In Progress', { status: 'Pending Review' });
@@ -163,7 +169,7 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
     const results = runRules((rules || []) as Rule[], { entity: it.entity, category: it.category, external, channel, draft: text, warrants, crm, itemText: [it.title, it.summary, it.source_note].filter(Boolean).join('\n') });
     // Marketing copy is checked by Grok, a different model from the one that wrote it, against current sources before the reviewer sees it.
     if (who === marketer && !AZURE_ONLY.includes(it.entity)) {
-      const v = await ask(FACT_CHECK, { text, entity: it.entity }, (x) => x?.verdict === 'pass' || x?.verdict === 'issues', 'grok-light');
+      const v = await ask(FACT_CHECK, { text, entity: it.entity }, (x) => x?.verdict === 'pass' || x?.verdict === 'issues', 'grok-light', { item: it.item_id, actor: who, purpose: 'fact check' });
       const issues = Array.isArray(v?.issues) ? v.issues.slice(0, 8).map((s: any) => clip(s, 240)) : [];
       results.push(v
         ? { rule_key: 'grok_fact_check', description: 'Grok checked the factual claims against current sources', severity: 'block', passed: v.verdict === 'pass', detail: v.verdict === 'pass' ? null : issues.join(' | ') || 'Grok raised a concern without detail.', fixable: true }
@@ -205,7 +211,7 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
             ...(marketer ? [marketer + ' (marketing copy, newsletters and social posts; never for Zion Voc Rehab or Personal Care)'] : []),
             ...customs.map((c) => c.name + ' (' + clip(String(c.instructions).replace(/\s+/g, ' '), 150) + ')'), ...people];
           const j = await ask(TRIAGE, { item: view(it), context: src.context, entities: entityKeys, actors: roster },
-            (x) => typeof x?.triage_summary === 'string' && PRIORITIES.includes(x?.priority));
+            (x) => typeof x?.triage_summary === 'string' && PRIORITIES.includes(x?.priority), 'azure', { item: it.item_id, actor: triager, purpose: 'triage' });
           if (!j) {
             if (stopped) result = stopped;
             else { await step(it, triager, 'Ingested', { status: 'Escalated to Founder', summary: 'Triage could not classify this item. It needs your eyes.' }); result = 'Could not be classified: sent to you.'; }
@@ -265,7 +271,7 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
           context: src.context,
           // The reviewer sees the checks a redraft can change. Checks only a person can settle are decided by code below.
           rule_results: (cr || []).filter((c: any) => c.passed || canRedraft(c)),
-        }, (x) => x?.verdict === 'pass' || x?.verdict === 'needs_revision');
+        }, (x) => x?.verdict === 'pass' || x?.verdict === 'needs_revision', 'azure', { item: it.item_id, actor: it.reviewer_agent, purpose: 'review' });
         if (!j) { result = stopped || 'The reviewer gave no usable verdict. It will be tried again.'; }
         else {
           const notes = clip(j.review_notes, 3000);

@@ -120,7 +120,7 @@ function Board({ email }: { email: string }) {
   const [fActor, setFActor] = useState('All');
 
   const load = useCallback(async () => {
-    const [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings, conns, fails, standing, people, promo, sent, watches, customs, routines] = await Promise.all([
+    const [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings, conns, fails, standing, people, promo, sent, watches, customs, routines, spend] = await Promise.all([
       supabase.from('tenants').select('*').limit(1),
       supabase.from('entities').select('*').eq('active', true).order('sort'),
       supabase.from('actors').select('*').eq('active', true).order('name'),
@@ -140,12 +140,13 @@ function Board({ email }: { email: string }) {
       supabase.from('watches').select('*').order('created_at'),
       supabase.from('actors').select('*').eq('role', 'custom').order('name'),
       supabase.from('routines').select('*').order('created_at'),
+      supabase.rpc('spend_board', { p_days: 7 }),
     ]);
     const bad = [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings].find((r) => r.error);
     if (bad) { setErr(bad.error!.message); return; }
     setD({
       tenant: tenants.data![0], entities: entities.data, actors: actors.data, statuses: statuses.data,
-      transitions: transitions.data, items: items.data, log: log.data, rules: rules.data, feeds: feeds.data, settings: settings.data![0], conns: conns.data || [], standing: standing.data || [], people: people.data || [], promo: promo.data || [], sent: sent.data || [], watches: watches.data || [], customs: customs.data || [], routines: routines.data || [],
+      transitions: transitions.data, items: items.data, log: log.data, rules: rules.data, feeds: feeds.data, settings: settings.data![0], conns: conns.data || [], standing: standing.data || [], people: people.data || [], promo: promo.data || [], sent: sent.data || [], watches: watches.data || [], customs: customs.data || [], routines: routines.data || [], spend: spend.data || null,
       fails: (fails.data || []).reduce((m: Record<string, number>, r: any) => { m[r.item_id] = (m[r.item_id] || 0) + 1; return m; }, {}),
     });
   }, []);
@@ -727,6 +728,23 @@ function Board({ email }: { email: string }) {
                   <div><button className='btn go' disabled={!rt.agent || rt.title.trim().length < 3 || rt.instruction.trim().length < 10} onClick={() => { act(supabase.from('routines').insert({ tenant_id: d.tenant.id, agent: rt.agent, title: rt.title.trim(), instruction: rt.instruction.trim(), every_hours: rt.every_hours, entity: rt.entity })); setRt({ ...rt, title: '', instruction: '' }); }}>Add routine</button></div>
                 </div>}
               </div>
+              <div className='box card'><h2 style={{ fontSize: 15 }}>Spending</h2>
+                <p className='muted' style={{ fontSize: 14 }}>What the agents cost. Reading mail, the database and the hosting are free; every cent here is a model call. The cap stops the agents for the rest of the day when the day's total reaches it.</p>
+                {!d.spend || !d.spend.calls ? <span className='muted' style={{ fontSize: 14 }}>Nothing recorded yet. Spending is counted per call from now on.</span> : <>
+                  <span style={{ fontSize: 14 }}><b>${Number(d.spend.today).toFixed(2)} today</b> of ${Number(d.settings.daily_spend_cap_usd).toFixed(2)} · ${Number(d.spend.total).toFixed(2)} over {d.spend.days} days · {d.spend.calls} model calls</span>
+                  {[['By agent', d.spend.by_actor], ['By kind of work', d.spend.by_purpose], ['By model', d.spend.by_provider], ['By day', (d.spend.by_day || []).map((r: any) => ({ name: r.day, cost: r.cost, calls: r.calls }))]].map(([label, rows]: any) => (
+                    <div key={label} className='col' style={{ gap: 4 }}>
+                      <span className='lab'>{label}</span>
+                      {(rows || []).slice(0, 10).map((r: any) => (
+                        <div key={r.name} className='row' style={{ justifyContent: 'space-between', fontSize: 13 }}>
+                          <span>{r.name}</span><span className='muted'>${Number(r.cost).toFixed(2)} · {r.calls} call{r.calls === 1 ? '' : 's'}</span>
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                  <p className='muted' style={{ fontSize: 13 }}>Grok's own per-search fee is billed by xAI and is not counted here.</p>
+                </>}
+              </div>
               <div className='box card'><h2 style={{ fontSize: 15 }}>Watch list</h2>
                 <p className='muted' style={{ fontSize: 14 }}>Topics the Research agent looks into with live web and X search: a competitor, a program, a rule, an opportunity. It raises an item in Needs you only when something is new. Public information only; findings are not checked by a person.</p>
                 {d.watches.length === 0 && <span className='muted' style={{ fontSize: 14 }}>Nothing is being watched yet.</span>}
@@ -889,6 +907,7 @@ function Details({ item, d, color, update, close, authed, reload }: any) {
           <div><button className='btn' style={{ fontSize: 13 }} disabled={!edited} onClick={() => update(item.item_id, { draft_output: draft })}>Save edit without approving</button></div>
         </div>
         <div className='col' style={{ gap: 6 }}>
+          {typeof d?.spend?.by_item?.[item.item_id] === 'number' && <span className='muted' style={{ fontSize: 13 }}>This item has cost ${Number(d.spend.by_item[item.item_id]).toFixed(2)} in model calls.</span>}
           <span className='lab'>Rule checks</span>
           {checks.length === 0 && <span className='muted'>No rule checks have run on this item.</span>}
           {checks.map((c) => <div key={c.id} className='check'><b style={{ color: c.passed ? '#067647' : '#B42318' }}>{c.passed ? 'Passed' : 'Failed'}</b><span>{c.description}{c.detail ? ' (' + c.detail + ')' : ''}</span></div>)}

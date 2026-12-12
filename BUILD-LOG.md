@@ -187,3 +187,8 @@ Not done in Phase 1
   (`BOARD_RUNNER_EMAIL` / `BOARD_RUNNER_PASSWORD`), an ordinary delegate member, so row-level security and every
   guard apply unchanged. No database function or guard was altered and no service key is used. `/api/send` refuses
   the scheduler: nothing is sent without a person. Stuck-item recovery now waits 330 s (a Grok call may take 270 s).
+- Migration 0018: per-call spending. `model_calls` records the real tokens, real dollars, which item, which agent,
+  what kind of work and which model for every model call; `record_call` writes it and keeps the Azure-equivalent
+  daily total that the spend cap reads, so the cap is unchanged. `spend_board(days)` returns the window's totals by
+  day, agent, kind of work, model and item. New Spending card in Settings, and each item's own cost in its details.
+- The runner's sign-in is cached for the life of the instance, so scheduled runs stop opening a session per call.
