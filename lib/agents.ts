@@ -3,13 +3,14 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { askModel, RATE } from './model';
 import { runRules, FIXABLE, neverToModel, type Rule } from './rules';
-import { TRIAGE, EXECUTION, REVIEWER } from './prompts';
+import { TRIAGE, EXECUTION, REVIEWER, PROJECT_PLAN, PROJECT_ASSEMBLE } from './prompts';
 import { graphToken } from './graph';
 import { fetchWarrants, authNumbers } from './warrants';
 import { crmPayments, crmNextSteps } from './crm';
 import { zionWorkContext } from './zionfeed';
 import { boardSnapshot, adminDigest } from './feeds';
 import { scoreTrials } from './trials';
+import { childrenOf, raiseStep, DONE, type Plan } from './projects';
 import { standingFor, type Standing } from './standing';
 import { parseRef, readMessage, groupOf } from './mail';
 import { askGrok, askMuse, XAI_RATE, XAI_LIGHT_RATE, XAI_LIGHT_MODEL, MUSE_RATE } from './providers';
@@ -202,6 +203,59 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
     return 'Drafted. Rule checks: ' + results.filter((r) => r.passed).length + ' passed, ' + results.filter((r) => !r.passed).length + ' failed.';
   };
 
+  // One pass of a project. Plans it if it has no plan, raises the next step if the last one finished, and
+  // assembles the deliverable once every step is done. A step that needed the owner stops the project.
+  const runProject = async (it: any): Promise<string> => {
+    const planner = triager as string;
+    let plan: Plan | null = (it.project || null) as Plan | null;
+    if (!plan) {
+      const roster = [...executors, ...(researcher ? [researcher + ' (research and fact-finding with live web search)'] : []),
+        ...(marketer ? [marketer + ' (marketing copy and posts; never for Zion Voc Rehab or Personal Care)'] : []),
+        ...customs.map((c) => c.name + ' (' + clip(String(c.instructions).replace(/\s+/g, ' '), 150) + ')')];
+      const j = await ask(PROJECT_PLAN, { request: { title: it.title, summary: it.summary }, entity: it.entity, actors: roster },
+        (x) => Array.isArray(x?.steps) && x.steps.length > 0 && x.steps.length <= 5 && x.steps.every((v: any) => assignable.includes(v?.agent) && typeof v?.produces === 'string'),
+        'azure', { item: it.item_id, actor: planner, purpose: 'plan' });
+      if (!j) {
+        if (stopped) return stopped;
+        await step(it, planner, it.status, { status: 'Escalated to Founder', summary: clip(it.summary, 17000) + '\n\nThe board could not break this into steps it is able to run. It needs your eyes.' });
+        return 'Could not be planned: sent to you.';
+      }
+      plan = { deliverable: clip(j.deliverable, 400), steps: j.steps.slice(0, 5).map((v: any) => ({ agent: v.agent, produces: clip(v.produces, 1200), needs_previous: v.needs_previous !== false })) };
+      const { error } = await sb.rpc('project_set', { p_item: it.item_id, p_project: plan });
+      if (error) return 'The plan could not be saved: ' + error.message;
+      if (it.status === 'Ingested') await step(it, planner, 'Ingested', { status: 'Queued', category: 'Project', assigned_executor: planner });
+      await step(it, planner, 'Queued', { status: 'In Progress' });
+      const r = await raiseStep(sb, it, plan, 1, planner, []);
+      return 'Planned in ' + plan.steps.length + ' step' + (plan.steps.length === 1 ? '' : 's') + '. ' + r.why + '.';
+    }
+    const kids = await childrenOf(sb, it.item_id);
+    const stuckKid = kids.find((c) => c.status === 'Escalated to Founder');
+    if (stuckKid) {
+      await step(it, planner, it.status, { status: 'Escalated to Founder',
+        summary: clip(it.summary, 16000) + '\n\nStep ' + stuckKid.step_no + ' of ' + plan.steps.length + ' needed you, so the project stopped there. Open "' + clip(stuckKid.title, 120) + '" to see why. The steps before it are finished.' });
+      return 'Step ' + stuckKid.step_no + ' needs you: the project is paused.';
+    }
+    const finished = kids.filter((c) => DONE.includes(c.status));
+    if (finished.length < plan.steps.length) {
+      const next = finished.length + 1;
+      if (kids.some((c) => c.step_no === next)) return 'Step ' + next + ' of ' + plan.steps.length + ' is still being worked on.';
+      const r = await raiseStep(sb, it, plan, next, planner, finished);
+      return r.why.charAt(0).toUpperCase() + r.why.slice(1) + '.';
+    }
+    // Every step is done: merge what they produced into the one thing the owner asked for.
+    const j = await ask(PROJECT_ASSEMBLE, {
+      request: { title: it.title, summary: clip(it.summary, 4000) }, deliverable: plan.deliverable,
+      steps: finished.map((c) => ({ step: c.step_no, asked_to_produce: plan!.steps[c.step_no - 1]?.produces, produced: clip(c.draft_output, 40000) })),
+    }, (x) => typeof x?.draft_output === 'string' && x.draft_output.trim().length > 0, 'azure', { item: it.item_id, actor: planner, purpose: 'assemble' });
+    if (!j) return stopped || 'The deliverable could not be assembled. It will be tried again.';
+    const open = Array.isArray(j.open_questions) ? j.open_questions.slice(0, 12).map((x: any) => clip(x, 300)) : [];
+    const text = clip(j.draft_output, 150000);
+    const results = runRules((rules || []) as Rule[], { entity: it.entity, category: it.category, external: false, channel: '', draft: text, warrants: null, itemText: [it.title, it.summary].filter(Boolean).join('\n') });
+    await step(it, planner, 'In Progress', { status: 'Pending Review', draft_output: text,
+      plan: { missing_info: open, execution: { notes: clip(j.execution_notes, 2000) } } }, results.map(({ fixable, ...r }) => r));
+    return 'All ' + plan.steps.length + ' steps done and assembled. Rule checks: ' + results.filter((r) => r.passed).length + ' passed, ' + results.filter((r) => !r.passed).length + ' failed.';
+  };
+
   for (const it of todo) {
     // A step with live search can take over a minute, so no new step starts late in the run.
     if (calls >= budget || stopped || Date.now() - began > 60000) break;
@@ -211,7 +265,10 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
       // The email body is scanned too, at every step, before any model is given it.
       const banned = ['Ingested', 'Queued', 'Needs Revision'].includes(it.status)
         ? neverToModel([it.title, it.summary, it.source_note, src.text].filter(Boolean).join('\n'), it.entity, (rules || []) as Rule[]) : null;
-      if (banned && triager) {
+      const isParent = (it.category === 'Project' || it.project) && ['Ingested', 'Queued', 'In Progress'].includes(it.status);
+      if (isParent && triager && !banned) {
+        result = await runProject(it);
+      } else if (banned && triager) {
         // Code stops here: the item is not shown to any model.
         const who = it.status === 'Ingested' ? triager : (assignable.includes(it.assigned_executor) ? it.assigned_executor : executors[0]);
         if (it.status === 'Queued') await step(it, who, 'Queued', { status: 'In Progress', assigned_executor: who });

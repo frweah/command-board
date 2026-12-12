@@ -115,6 +115,8 @@ function Board({ email }: { email: string }) {
   const [rn, setRn] = useState('');
   const [un, setUn] = useState<{ ready: boolean; message: string } | null>(null);
   const [cl, setCl] = useState('');
+  const [pj, setPj] = useState('');
+  const [pjn, setPjn] = useState('');
   useEffect(() => { (async () => { try { const { data } = await supabase.auth.getSession(); const r = await fetch('/api/unattended', { headers: { authorization: 'Bearer ' + (data.session?.access_token || '') } }); const j = await r.json(); if (j.ok) setUn({ ready: j.ready, message: j.message }); } catch { /* shown as unknown */ } })(); }, []);
   const [day, setDay] = useState<any>(null);
   const [q, setQ] = useState('');
@@ -270,6 +272,16 @@ function Board({ email }: { email: string }) {
     setCap('');
     act(supabase.from('work_items').insert({ tenant_id: d.tenant.id, entity: 'Executive', category: 'Captured', title, source_agent: 'You', source_note: 'Typed into the capture box.' }));
   };
+  const startProject = async () => {
+    const title = pj.trim();
+    if (title.length < 10) { setPjn('Say a little more about what you want done.'); return; }
+    setPj(''); setPjn('Working out the steps…');
+    const { error } = await supabase.from('work_items').insert({ tenant_id: d.tenant.id, entity: 'Executive', category: 'Project', tier: 3,
+      title: title.slice(0, 200), summary: title, source_agent: 'You', source_note: 'Started as a project from the board.' });
+    if (error) { setPjn(error.message); return; }
+    setPjn('Started. The board is breaking it into steps; the finished deliverable will arrive in Needs you.');
+    load();
+  };
   const checkModel = async () => {
     setMc('Checking…');
     try {
@@ -331,6 +343,13 @@ function Board({ email }: { email: string }) {
               onChange={(e) => setCap(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') capture(); }} />
             <button className='btn dark' onClick={capture}>Add</button>
           </div>
+          <label className='lab' htmlFor='proj' style={{ marginTop: 6 }}>Or start a project: several steps, several agents, one deliverable</label>
+          <div className='row' style={{ gap: 8, flexWrap: 'nowrap' }}>
+            <input id='proj' className='fld' style={{ flex: 1, minWidth: 0 }} value={pj} placeholder='What you want done. The board works out the steps.'
+              onChange={(e) => setPj(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') startProject(); }} />
+            <button className='btn dark' onClick={startProject}>Start</button>
+          </div>
+          {pjn && <span className='muted' style={{ fontSize: 13 }}>{pjn}</span>}
         </div>
       </div>
 
@@ -936,6 +955,20 @@ function Details({ item, d, color, update, close, authed, reload }: any) {
           {checks.length === 0 && <span className='muted'>No rule checks have run on this item.</span>}
           {checks.map((c) => <div key={c.id} className='check'><b style={{ color: c.passed ? '#067647' : '#B42318' }}>{c.passed ? 'Passed' : 'Failed'}</b><span>{c.description}{c.detail ? ' (' + c.detail + ')' : ''}</span></div>)}
         </div>
+        {item.project?.steps && (
+          <div className='col' style={{ gap: 6 }}>
+            <span className='lab'>The plan</span>
+            <span style={{ fontSize: 14 }}>{item.project.deliverable}</span>
+            {item.project.steps.map((st: any, i: number) => {
+              const kid = (d.items || []).find((x: any) => x.parent_item === item.item_id && x.step_no === i + 1);
+              const where = !kid ? 'not started' : kid.status === 'Completed' || kid.status === 'Approved' ? 'done' : kid.status === 'Escalated to Founder' ? 'needs you' : kid.status.toLowerCase();
+              return <div key={i} className='row' style={{ justifyContent: 'space-between', fontSize: 13, gap: 8 }}>
+                <span>{i + 1}. {st.produces} <span className='muted'>· {st.agent}</span></span>
+                <span className='muted' style={{ whiteSpace: 'nowrap' }}>{where}</span>
+              </div>;
+            })}
+          </div>
+        )}
         {item.category === 'Mailbox cleanup' && (
           <div className='col' style={{ gap: 6 }}>
             <span className='lab'>Carry out the cleanup</span>

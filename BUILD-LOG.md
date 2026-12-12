@@ -245,3 +245,15 @@ Not done in Phase 1
   Measured, not assumed: on that sample the junk share is about 43%, and about 25% once the board's own test
   messages are excluded, against the 90% the owner expected. The job-search noise that makes up much of it arrives
   at agency84115@outlook.com and the Gmail accounts, which the board does not read.
+- Migration 0024 and `lib/projects.ts`: projects. One request becomes a parent item carrying a plan, and each step
+  becomes an ordinary work item pointing back at it, handed to the agent the plan named and run through the same
+  drafting, rule checks and review as anything else — so no guard is weakened to make this work. Steps run one at a
+  time and each can be given what the earlier ones produced. Only the parent reaches the owner: the steps are
+  internal (tier 1, never external), which is what keeps a project from multiplying his approvals. When every step
+  is done an assembly pass merges them into the deliverable; the prompt forbids adding anything the steps did not
+  produce and requires open questions and [VERIFY] markers to be carried forward. If any step escalates, the
+  project stops there and says which step and why, rather than assembling a half answer. A parent only gets project
+  handling while Ingested, Queued or In Progress, so once assembled it is an ordinary item and cannot be assembled
+  twice. `agent_ingest` gained two optional fields (parent_item, step_no); nothing else about it changed.
+  Known limit: steps inherit the parent's entity, so a project under Tax, Insurance or Mortgage has each step
+  pinned to tier 3 by the floors and the owner will see every step. Correct, but noisier than it needs to be.
