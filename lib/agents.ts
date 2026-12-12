@@ -213,14 +213,18 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
         ...(marketer ? [marketer + ' (marketing copy and posts; never for Zion Voc Rehab or Personal Care)'] : []),
         ...customs.map((c) => c.name + ' (' + clip(String(c.instructions).replace(/\s+/g, ' '), 150) + ')')];
       const j = await ask(PROJECT_PLAN, { request: { title: it.title, summary: it.summary }, entity: it.entity, actors: roster },
-        (x) => Array.isArray(x?.steps) && x.steps.length > 0 && x.steps.length <= 5 && x.steps.every((v: any) => assignable.includes(v?.agent) && typeof v?.produces === 'string'),
+        (x) => Array.isArray(x?.steps) && x.steps.length > 0 && x.steps.length <= 5
+          && x.steps.every((v: any) => typeof v?.produces === 'string' && v.produces.trim() && Boolean(pick(v?.agent) || assignable.find((n) => String(v?.agent || '').toLowerCase().includes(n.toLowerCase())))),
         'azure', { item: it.item_id, actor: planner, purpose: 'plan' });
       if (!j) {
         if (stopped) return stopped;
         await step(it, planner, it.status, { status: 'Escalated to Founder', summary: clip(it.summary, 17000) + '\n\nThe board could not break this into steps it is able to run. It needs your eyes.' });
         return 'Could not be planned: sent to you.';
       }
-      plan = { deliverable: clip(j.deliverable, 400), steps: j.steps.slice(0, 5).map((v: any) => ({ agent: v.agent, produces: clip(v.produces, 1200), needs_previous: v.needs_previous !== false })) };
+      plan = { deliverable: clip(j.deliverable, 400), steps: j.steps.slice(0, 5).map((v: any) => ({
+        // The resolved name is stored, so the plan shown to the owner names the agent that will actually do it.
+        agent: pick(v.agent) || assignable.find((n) => String(v.agent || '').toLowerCase().includes(n.toLowerCase())) || executors[0],
+        produces: clip(v.produces, 1200), needs_previous: v.needs_previous !== false })) };
       const { error } = await sb.rpc('project_set', { p_item: it.item_id, p_project: plan });
       if (error) return 'The plan could not be saved: ' + error.message;
       if (it.status === 'Ingested') await step(it, planner, 'Ingested', { status: 'Queued', category: 'Project', assigned_executor: planner });

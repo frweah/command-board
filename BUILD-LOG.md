@@ -257,3 +257,7 @@ Not done in Phase 1
   twice. `agent_ingest` gained two optional fields (parent_item, step_no); nothing else about it changed.
   Known limit: steps inherit the parent's entity, so a project under Tax, Insurance or Mortgage has each step
   pinned to tier 3 by the floors and the owner will see every step. Correct, but noisier than it needs to be.
+- Fixed on the first project run: the planner is given the roster as "Name (what it is for)" and copied the whole
+  string back as the agent, so an exact-name check rejected every plan and the project escalated with no plan after
+  two tries (0.7 cents, nothing lost but the attempt). It now resolves the name the way triage already does and
+  stores the resolved name on the plan, so a plan is only rejected when a step names no agent that exists at all.
