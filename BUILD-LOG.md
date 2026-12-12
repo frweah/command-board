@@ -164,3 +164,9 @@ Not done in Phase 1
     to custom agents, so those three briefs are stored and not in effect.
   - Stale details inside the copied briefs, left as written: axiomfinancialpro.com, zionrehabcenter.com,
     zionpcagency.com, 385-503-2324.
+- 11 Dec, at Francis's instruction: Admin, CEO and Job search agents switched on; the Grok briefs for Marketing,
+  Axiom specialist and Zion specialist put into effect (briefs now apply to any active agent that has one); briefs
+  corrected to axfpro.com, contact@axfpro.com, zionvocrehab.com, zionpersonalcareagency.com and (385) 525-7821.
+- Migration 0016 and `/api/routines/run`: routines. A routine raises an item on a schedule and hands it straight
+  to its agent at tier 3. The board raises due routines every ten minutes while open. Seeded: Job search weekly
+  shortlist. Not yet possible: running with the board closed (needs a server-side key and a scheduler).

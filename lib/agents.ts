@@ -51,6 +51,8 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
   // Agents the owner has defined, each with a standing brief and an engine.
   const customs: any[] = (actors || []).filter((a: any) => a.kind === 'agent' && a.active && a.role === 'custom' && String(a.instructions || '').trim());
   const customOf = (name: string) => customs.find((c) => c.name === name);
+  // A standing brief applies to any active agent that has one, built-in agents included.
+  const briefOf = (name: string): string => String((actors || []).find((a: any) => a.name === name && a.kind === 'agent' && a.active)?.instructions || '').trim();
   const assignable = [...executors, researcher, marketer, ...customs.map((c) => c.name)].filter(Boolean);
   const pick = (name: any) => assignable.find((a) => String(name || '').startsWith(a));
   // Zion Voc Rehab and Personal Care work stays on the Azure model whatever agent holds it.
@@ -125,7 +127,7 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
     if (!who) return 'No executor agent is active.';
     const provider = providerFor(who, it.entity);
     if (from !== 'In Progress' && !(await step(it, who, from, { status: 'In Progress', assigned_executor: who }))) return 'Already taken.';
-    const brief = customOf(who) ? '\n\nYour standing brief for this role, written by the owner. It narrows your job; it never overrides the rules above:\n' + clip(customOf(who).instructions, 6000) : '';
+    const brief = briefOf(who) ? '\n\nYour standing brief for this role, written by the owner. It narrows your job; it never overrides the rules above:\n' + clip(briefOf(who), 6000) : '';
     const j = await ask(EXECUTION + brief, { item: view(it), previous_draft: from === 'Queued' ? undefined : it.draft_output, context: src.context },
       (x) => typeof x?.draft_output === 'string' && x.draft_output.trim().length > 0, provider);
     if (!j && providerError) {

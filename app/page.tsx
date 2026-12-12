@@ -111,12 +111,14 @@ function Board({ email }: { email: string }) {
   const [ca, setCa] = useState({ name: '', instructions: '', engine: 'grok-light', home_entity: 'Executive' });
   const [openAgent, setOpenAgent] = useState('');
   const [ne, setNe] = useState('');
+  const [rt, setRt] = useState({ agent: '', title: '', instruction: '', every_hours: 168, entity: 'Executive' });
+  const [rn, setRn] = useState('');
   const [day, setDay] = useState<any>(null);
   const [q, setQ] = useState('');
   const [fActor, setFActor] = useState('All');
 
   const load = useCallback(async () => {
-    const [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings, conns, fails, standing, people, promo, sent, watches, customs] = await Promise.all([
+    const [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings, conns, fails, standing, people, promo, sent, watches, customs, routines] = await Promise.all([
       supabase.from('tenants').select('*').limit(1),
       supabase.from('entities').select('*').eq('active', true).order('sort'),
       supabase.from('actors').select('*').eq('active', true).order('name'),
@@ -135,12 +137,13 @@ function Board({ email }: { email: string }) {
       supabase.from('dispatches').select('*').order('created_at', { ascending: false }).limit(25),
       supabase.from('watches').select('*').order('created_at'),
       supabase.from('actors').select('*').eq('role', 'custom').order('name'),
+      supabase.from('routines').select('*').order('created_at'),
     ]);
     const bad = [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings].find((r) => r.error);
     if (bad) { setErr(bad.error!.message); return; }
     setD({
       tenant: tenants.data![0], entities: entities.data, actors: actors.data, statuses: statuses.data,
-      transitions: transitions.data, items: items.data, log: log.data, rules: rules.data, feeds: feeds.data, settings: settings.data![0], conns: conns.data || [], standing: standing.data || [], people: people.data || [], promo: promo.data || [], sent: sent.data || [], watches: watches.data || [], customs: customs.data || [],
+      transitions: transitions.data, items: items.data, log: log.data, rules: rules.data, feeds: feeds.data, settings: settings.data![0], conns: conns.data || [], standing: standing.data || [], people: people.data || [], promo: promo.data || [], sent: sent.data || [], watches: watches.data || [], customs: customs.data || [], routines: routines.data || [],
       fails: (fails.data || []).reduce((m: Record<string, number>, r: any) => { m[r.item_id] = (m[r.item_id] || 0) + 1; return m; }, {}),
     });
   }, []);
@@ -161,6 +164,14 @@ function Board({ email }: { email: string }) {
     const go = async () => { try { const { data } = await supabase.auth.getSession(); const r = await fetch('/api/watch/run', { method: 'POST', headers: { authorization: 'Bearer ' + (data.session?.access_token || ''), 'content-type': 'application/json' }, body: '{}' }); const j = await r.json(); if (j.ran) load(); } catch { /* next round */ } };
     const first = setTimeout(go, 20000); const t = setInterval(go, 900000); return () => { clearTimeout(first); clearInterval(t); };
   }, [watchOn, load]);
+
+  // Routines that are due are raised every ten minutes while the board is open.
+  const routinesOn = Boolean(d?.routines?.some((r: any) => r.active)) && !d?.settings?.agents_paused;
+  useEffect(() => {
+    if (!routinesOn) return;
+    const go = async () => { try { const { data } = await supabase.auth.getSession(); const r = await fetch('/api/routines/run', { method: 'POST', headers: { authorization: 'Bearer ' + (data.session?.access_token || ''), 'content-type': 'application/json' }, body: '{}' }); const j = await r.json(); if (j.raised) load(); } catch { /* next round */ } };
+    const first = setTimeout(go, 30000); const t = setInterval(go, 600000); return () => { clearTimeout(first); clearInterval(t); };
+  }, [routinesOn, load]);
 
   // Agents work as soon as something is waiting on them, while the board is open. One pass at a time.
   const running = useRef(false);
@@ -684,6 +695,33 @@ function Board({ email }: { email: string }) {
                     <div className='col' style={{ flex: '1 1 200px' }}><label className='lab' htmlFor='nee'>Add a business or area to the board</label><input id='nee' className='fld' value={ne} onChange={(e) => setNe(e.target.value)} placeholder='Wasatch Sports Academy' /></div>
                     <button className='btn' disabled={ne.trim().length < 2} onClick={() => { act(supabase.from('entities').insert({ tenant_id: d.tenant.id, key: ne.trim().slice(0, 40), label: ne.trim().slice(0, 40), sort: 50 })); setNe(''); }}>Add</button>
                   </div>
+                </div>}
+              </div>
+              <div className='box card'><h2 style={{ fontSize: 15 }}>Routines</h2>
+                <p className='muted' style={{ fontSize: 14 }}>Standing jobs for your agents: a weekly shortlist, a Friday summary, a monthly report. When one is due, the agent does it and the result arrives in Needs you. They run while the board is open in a browser.</p>
+                {d.routines.length === 0 && <span className='muted' style={{ fontSize: 14 }}>No routines yet.</span>}
+                {d.routines.map((r: any) => (
+                  <div key={r.id} className='box col' style={{ padding: 12, gap: 6 }}>
+                    <span style={{ fontSize: 14 }}><b>{r.title}</b> <span className='muted'>· {r.agent} · every {r.every_hours >= 24 ? Math.round(r.every_hours / 24) + ' d' : r.every_hours + ' h'} · {r.active ? 'on' : 'paused'}</span></span>
+                    <span className='muted' style={{ fontSize: 13 }}>{r.instruction}</span>
+                    <span className='muted' style={{ fontSize: 13 }}>{r.last_run_at ? 'Last raised ' + new Date(r.last_run_at).toLocaleString() + '. ' : 'Not raised yet. '}{r.last_result || ''}</span>
+                    <div className='row' style={{ gap: 8 }}>
+                      <button className='btn' style={{ fontSize: 13 }} disabled={rn === 'busy' || !r.active} onClick={async () => { setRn('busy'); try { const j = await authed('/api/routines/run', { id: r.id }); setRn(j.message || ''); load(); } catch { setRn('It could not be raised.'); } }}>Run now</button>
+                      <button className='btn' style={{ fontSize: 13 }} onClick={() => act(supabase.from('routines').update({ active: !r.active }).eq('id', r.id))}>{r.active ? 'Pause' : 'Resume'}</button>
+                      {isOwner && <button className='btn warn' style={{ fontSize: 13 }} onClick={() => act(supabase.from('routines').delete().eq('id', r.id))}>Remove</button>}
+                    </div>
+                  </div>))}
+                {rn && rn !== 'busy' && <span style={{ fontSize: 14 }} role='status'>{rn}</span>}
+                {isOwner && <div className='col' style={{ gap: 8 }}>
+                  <span className='lab'>Add a routine</span>
+                  <div className='row' style={{ gap: 8 }}>
+                    <div className='col' style={{ flex: '1 1 160px' }}><label className='lab' htmlFor='rta'>Agent</label><select id='rta' className='fld' value={rt.agent} onChange={(e) => setRt({ ...rt, agent: e.target.value })}><option value=''>Choose an agent</option>{d.actors.filter((a: any) => a.kind === 'agent' && ['executor', 'custom', 'researcher', 'marketer'].includes(a.role)).map((a: any) => <option key={a.id}>{a.name}</option>)}</select></div>
+                    <div className='col' style={{ flex: '1 1 120px' }}><label className='lab' htmlFor='rth'>How often</label><select id='rth' className='fld' value={rt.every_hours} onChange={(e) => setRt({ ...rt, every_hours: Number(e.target.value) })}><option value={4}>Every 4 hours</option><option value={24}>Daily</option><option value={168}>Weekly</option><option value={720}>Monthly</option></select></div>
+                    <div className='col' style={{ flex: '1 1 140px' }}><label className='lab' htmlFor='rte'>Files under</label><select id='rte' className='fld' value={rt.entity} onChange={(e) => setRt({ ...rt, entity: e.target.value })}>{d.entities.map((e: any) => <option key={e.key} value={e.key}>{e.label}</option>)}</select></div>
+                  </div>
+                  <input className='fld' aria-label='Routine title' value={rt.title} onChange={(e) => setRt({ ...rt, title: e.target.value })} placeholder='Title, for example Weekly operations review' />
+                  <textarea className='fld' aria-label='What the agent should do' rows={3} value={rt.instruction} onChange={(e) => setRt({ ...rt, instruction: e.target.value })} placeholder='What the agent should produce each time.' />
+                  <div><button className='btn go' disabled={!rt.agent || rt.title.trim().length < 3 || rt.instruction.trim().length < 10} onClick={() => { act(supabase.from('routines').insert({ tenant_id: d.tenant.id, agent: rt.agent, title: rt.title.trim(), instruction: rt.instruction.trim(), every_hours: rt.every_hours, entity: rt.entity })); setRt({ ...rt, title: '', instruction: '' }); }}>Add routine</button></div>
                 </div>}
               </div>
               <div className='box card'><h2 style={{ fontSize: 15 }}>Watch list</h2>
