@@ -224,3 +224,11 @@ Not done in Phase 1
   plain Tax email stay at 3, Insurance and Mortgage appointment confirmations stay at 3, and Zion is untouched.
   Note for later: a row with a low tier on a licensed category would now override the wildcard, so these rows
   decide real exposure and are worth reading before any are added.
+- The length ceiling, raised and made honest (11 Dec 2026). Model output limits were 6,000 tokens (Azure and
+  Grok) and 4,000 (light Grok); they are now 32,000, 32,000 and 12,000. A cap costs nothing unless the model
+  actually fills it, so raising it is free; only real output is billed. The stored draft went from 20,000 to
+  150,000 characters. More important, a cut answer is no longer hidden: both callers now report whether the model
+  stopped because it ran out of room (`finish_reason` for Azure and Muse, `incomplete_details.reason` for the xAI
+  Responses API), and if it did, or if the answer was still too long to store whole, the item gets a failed
+  `draft_incomplete` check that no redraft can clear, so it reaches the owner marked as a part rather than passing
+  review as a finished answer. The real fix for genuinely long work is sectioned output, which is not built.

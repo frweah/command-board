@@ -3,7 +3,7 @@
 //   Muse, from Meta: marketing copy and images. Reads META_API_KEY.
 // Neither is ever given Zion Voc Rehab or Personal Care work: agents.ts keeps those on the Azure model.
 export type Source = { title: string; url: string };
-export type Reply = { ok: boolean; status: number; text: string; model: string; inTok: number; outTok: number; sources: Source[] };
+export type Reply = { ok: boolean; status: number; text: string; model: string; inTok: number; outTok: number; sources: Source[]; cut?: boolean };
 const fail = (status: number, text: string): Reply => ({ ok: false, status, text, model: '', inTok: 0, outTok: 0, sources: [] });
 
 export const XAI_MODEL = process.env.XAI_MODEL || 'grok-4.7';
@@ -17,7 +17,7 @@ export const XAI_LIGHT_RATE = { input: Number(process.env.XAI_LIGHT_IN || XAI_RA
 export const MUSE_RATE = { input: 1.25, output: 4.25 };
 
 // Grok through xAI's Responses API. With search on, it may look things up on the web and on X before answering.
-export async function askGrok(system: string, user: string, search = true, maxTokens = 6000, model = XAI_MODEL): Promise<Reply> {
+export async function askGrok(system: string, user: string, search = true, maxTokens = 32000, model = XAI_MODEL): Promise<Reply> {
   const key = process.env.XAI_API_KEY || '';
   if (!key) return fail(0, 'The xAI key is missing on the server.');
   let res: Response;
@@ -39,13 +39,14 @@ export async function askGrok(system: string, user: string, search = true, maxTo
     }
   }
   for (const u of j.citations || []) { const url = typeof u === 'string' ? u : u?.url; if (url && !sources.some((s) => s.url === url)) sources.push({ title: '', url: String(url).slice(0, 500) }); }
-  return { ok: true, status: res.status, text, model: String(j.model || model), inTok: Number(j.usage?.input_tokens || 0), outTok: Number(j.usage?.output_tokens || 0), sources: sources.slice(0, 25),
+  const cut = j.status === 'incomplete' || String(j.incomplete_details?.reason || '') === 'max_output_tokens';
+  return { ok: true, status: res.status, text, model: String(j.model || model), inTok: Number(j.usage?.input_tokens || 0), outTok: Number(j.usage?.output_tokens || 0), sources: sources.slice(0, 25), cut,
     ...(res.headers.get('x-zero-data-retention') ? { zdr: res.headers.get('x-zero-data-retention') } : {}) } as Reply;
 }
 
 const META = 'https://api.meta.ai/v1';
 // Muse through Meta's OpenAI-style chat endpoint.
-export async function askMuse(system: string, user: string, json = false, maxTokens = 4000): Promise<Reply> {
+export async function askMuse(system: string, user: string, json = false, maxTokens = 8000): Promise<Reply> {
   const key = process.env.META_API_KEY || '';
   if (!key) return fail(0, 'The Meta key is missing on the server.');
   let res: Response;
@@ -57,7 +58,7 @@ export async function askMuse(system: string, user: string, json = false, maxTok
   } catch { return fail(0, 'Meta could not be reached.'); }
   const j: any = await res.json().catch(() => ({}));
   if (!res.ok) return fail(res.status, String(j?.error?.message || j?.error || 'Meta refused the request.').slice(0, 300));
-  return { ok: true, status: res.status, text: String(j.choices?.[0]?.message?.content || ''), model: String(j.model || MUSE_MODEL), inTok: Number(j.usage?.prompt_tokens || 0), outTok: Number(j.usage?.completion_tokens || 0), sources: [] };
+  return { cut: j.choices?.[0]?.finish_reason === 'length', ok: true, status: res.status, text: String(j.choices?.[0]?.message?.content || ''), model: String(j.model || MUSE_MODEL), inTok: Number(j.usage?.prompt_tokens || 0), outTok: Number(j.usage?.completion_tokens || 0), sources: [] };
 }
 
 // The model names Meta offers this key. Names only.

@@ -80,17 +80,21 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
   let stopped = '';
   // One JSON answer from the model, retried once if it is not valid JSON. Usage is recorded either way.
   let providerError = '';
+  // Set when the model stopped because it ran out of room. The draft is then incomplete, and that is never hidden.
+  let answerCut = false;
   const unwrap = (t: string) => { const s = t.indexOf('{'), e = t.lastIndexOf('}'); return s >= 0 && e > s ? t.slice(s, e + 1) : t; };
   type Tag = { item?: string; actor?: string; purpose: string };
   const ask = async (system: string, input: any, check: (j: any) => boolean, provider: 'azure' | 'grok' | 'grok-light' | 'muse' = 'azure', tag: Tag = { purpose: 'other' }) => {
     providerError = '';
+    answerCut = false;
     for (let attempt = 0; attempt < 2; attempt++) {
       if (spent >= cap) { stopped = 'Daily spend cap reached.'; return null; }
       calls++;
-      const a: any = provider === 'grok-light' ? await askGrok(system + '\n\nYou have live web and X search. Output only the JSON object.', JSON.stringify(input), true, 4000, XAI_LIGHT_MODEL)
+      const a: any = provider === 'grok-light' ? await askGrok(system + '\n\nYou have live web and X search. Output only the JSON object.', JSON.stringify(input), true, 12000, XAI_LIGHT_MODEL)
         : provider === 'grok' ? await askGrok(system + '\n\nYou have live web and X search. Use it for anything current, and say where each finding came from. You have about three minutes: verify fewer things well rather than run long, and say what you did not get to. Output only the JSON object.', JSON.stringify(input))
         : provider === 'muse' ? await askMuse(system, JSON.stringify(input), true)
         : await askModel([{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(input) }], 6000, true);
+      answerCut = Boolean(a.cut);
       const rate = provider === 'grok' ? XAI_RATE : provider === 'grok-light' ? XAI_LIGHT_RATE : provider === 'muse' ? MUSE_RATE : RATE;
       if (a.inTok || a.outTok) {
         const cost = (a.inTok * rate.input + a.outTok * rate.output) / 1e6;
@@ -166,13 +170,23 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
     const channel = clip(j.proposed_action?.channel, 20).toLowerCase();
     const external = it.external || j.proposed_action?.sends_outside === true || channel === 'email' || channel === 'sms';
     const cited: any[] = Array.isArray(j.__sources) ? j.__sources : [];
-    const text = clip(j.draft_output + (cited.length ? '\n\nSources:\n' + cited.map((s) => '- ' + (s.title && !/^https?:\/\//i.test(s.title) && !/^\d+$/.test(s.title) ? s.title + ': ' : '') + s.url).join('\n') : ''), 20000);
+    const whole = j.draft_output + (cited.length ? '\n\nSources:\n' + cited.map((s) => '- ' + (s.title && !/^https?:\/\//i.test(s.title) && !/^\d+$/.test(s.title) ? s.title + ': ' : '') + s.url).join('\n') : '');
+    const LIMIT = 150000;
+    const clipped = whole.length > LIMIT;
+    const text = clip(whole, LIMIT);
     // The warrants record is read fresh for each draft that could be a payment follow-up, and never stored.
     const needsWarrants = external && (rules || []).some((r: any) => r.rule_key === 'warrants_check' && r.entity === it.entity);
     const msToken = needsWarrants ? await graphToken(sb, tenant) : null;
     const warrants = msToken ? await fetchWarrants(msToken) : null;
     const crm = needsWarrants ? (await crmPayments(authNumbers(text + '\n' + [it.title, it.summary, it.source_note].filter(Boolean).join('\n')))).data : undefined;
     const results = runRules((rules || []) as Rule[], { entity: it.entity, category: it.category, external, channel, draft: text, warrants, crm, itemText: [it.title, it.summary, it.source_note].filter(Boolean).join('\n') });
+    if (answerCut || clipped) {
+      results.push({ rule_key: 'draft_incomplete', description: 'The draft is a complete answer, not one that stopped mid-way',
+        severity: 'block', passed: false, fixable: false,
+        detail: answerCut
+          ? 'The model ran out of room and stopped before finishing. What is here is cut off: read it as a part, not an answer, and ask for the rest in sections.'
+          : 'The answer was longer than the board stores (' + LIMIT.toLocaleString() + ' characters) and the end was cut. Ask for it in sections.' });
+    }
     // Marketing copy is checked by Grok, a different model from the one that wrote it, against current sources before the reviewer sees it.
     if (who === marketer && !AZURE_ONLY.includes(it.entity)) {
       const v = await ask(FACT_CHECK, { text, entity: it.entity }, (x) => x?.verdict === 'pass' || x?.verdict === 'issues', 'grok-light', { item: it.item_id, actor: who, purpose: 'fact check' });
