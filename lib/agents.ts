@@ -80,7 +80,7 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
       if (spent >= cap) { stopped = 'Daily spend cap reached.'; return null; }
       calls++;
       const a: any = provider === 'grok-light' ? await askGrok(system + '\n\nYou have live web and X search. Output only the JSON object.', JSON.stringify(input), true, 4000, XAI_LIGHT_MODEL)
-        : provider === 'grok' ? await askGrok(system + '\n\nYou have live web and X search. Use it for anything current, and say where each finding came from. Output only the JSON object.', JSON.stringify(input))
+        : provider === 'grok' ? await askGrok(system + '\n\nYou have live web and X search. Use it for anything current, and say where each finding came from. You have about three minutes: verify fewer things well rather than run long, and say what you did not get to. Output only the JSON object.', JSON.stringify(input))
         : provider === 'muse' ? await askMuse(system, JSON.stringify(input), true)
         : await askModel([{ role: 'system', content: system }, { role: 'user', content: JSON.stringify(input) }], 6000, true);
       const rate = provider === 'grok' ? XAI_RATE : provider === 'grok-light' ? XAI_LIGHT_RATE : provider === 'muse' ? MUSE_RATE : RATE;
