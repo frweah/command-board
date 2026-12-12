@@ -76,6 +76,21 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
   const rank = (i: any) => PRIORITIES.indexOf(i.priority);
   const todo = (items || []).filter((i: any) => !paused.includes(i.entity)).sort((a: any, b: any) => rank(a) - rank(b));
 
+  // Questions put to the owner on the items in play. An item parked on a question is not in the query above at
+  // all, so it costs nothing while it waits; these rows are what carries the owner's answer into the next draft.
+  const ids = todo.map((i: any) => i.item_id);
+  const { data: qrows } = ids.length
+    ? await sb.from('item_questions').select('id,item_id,question,answer,asked_at,answered_at').in('item_id', ids).order('asked_at')
+    : { data: [] as any[] };
+  const questionsOn = (id: string) => (qrows || []).filter((q: any) => q.item_id === id);
+  const answersFor = (id: string) => questionsOn(id).filter((q: any) => q.answer).map((q: any) => ({ question: q.question, answer: q.answer }));
+  // True when the last thing that happened to the item was the owner answering: pick it up now, not in five minutes.
+  const justAnswered = (it: any) => {
+    const qs = questionsOn(it.item_id);
+    const last = qs[qs.length - 1];
+    return Boolean(last?.answer && new Date(last.answered_at).getTime() >= new Date(it.updated_at).getTime() - 5000);
+  };
+
   let calls = 0;
   const began = Date.now();
   let stopped = '';
@@ -159,8 +174,11 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
     const provider = providerFor(who, it.entity);
     if (from !== 'In Progress' && !(await step(it, who, from, { status: 'In Progress', assigned_executor: who }))) return 'Already taken.';
     const brief = briefOf(who) ? '\n\nYour standing brief for this role, written by the owner. It narrows your job; it never overrides the rules above:\n' + clip(briefOf(who), 6000) : '';
-    const j = await ask(EXECUTION + brief, { item: view(it), previous_draft: from === 'Queued' ? undefined : it.draft_output, context: src.context },
-      (x) => typeof x?.draft_output === 'string' && x.draft_output.trim().length > 0, provider, { item: it.item_id, actor: who, purpose: from === 'Queued' ? 'draft' : 'redraft' });
+    const answered = answersFor(it.item_id);
+    const j = await ask(EXECUTION + brief, { item: view(it), previous_draft: from === 'Queued' ? undefined : it.draft_output, context: src.context, owner_answers: answered },
+      (x) => (typeof x?.draft_output === 'string' && x.draft_output.trim().length > 0)
+        || (typeof x?.ask_owner?.question === 'string' && x.ask_owner.question.trim().length >= 10),
+      provider, { item: it.item_id, actor: who, purpose: from === 'Queued' ? 'draft' : 'redraft' });
     if (!j && providerError) {
       // An outside model that is not answering is a person's problem to fix, not something to retry forever.
       await step(it, who, 'In Progress', { status: 'Pending Review' });
@@ -168,6 +186,31 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
       return providerError;
     }
     if (!j) return stopped || 'The drafting agent gave no usable draft. It will be tried again.';
+
+    // The agent says it cannot finish without one thing only the owner holds. The model proposed the question;
+    // the database decides whether it is allowed, and the item parks until an answer comes back.
+    if (j.ask_owner?.question && !String(j.draft_output || '').trim()) {
+      const qText = clip(j.ask_owner.question, 300);
+      const opts = (Array.isArray(j.ask_owner.options) ? j.ask_owner.options : [])
+        .filter((o: any) => typeof o === 'string' && o.trim()).slice(0, 4).map((o: string) => clip(o, 80));
+      const toOwner = async (why: string, note: string) => {
+        await step(it, who, 'In Progress', { status: 'Pending Review' });
+        await step(it, it.reviewer_agent, 'Pending Review', { status: 'Escalated to Founder', review_notes: note });
+        return why;
+      };
+      // A question is held to the same rule as a draft: it never carries what may not leave the board.
+      const bad = neverToModel(qText, it.entity, (rules || []) as Rule[]);
+      if (bad) return await toOwner('Tried to ask a question containing ' + bad + ': sent to you.',
+        'The agent wanted to ask you a question, but it contained ' + bad + ', so it was not saved. Handle this item yourself.');
+      const { data: asked, error: askErr } = await sb.rpc('agent_ask', { p_item: it.item_id, p_actor: who, p_question: qText, p_options: opts });
+      if (!askErr && asked?.ok) return 'Asked you: ' + qText;
+      const why = clip(askErr?.message || asked?.why, 200) || 'the question could not be saved';
+      return await toOwner('Could not ask (' + why + '): sent to you.',
+        'The agent stopped and wanted to ask: "' + qText + '"' + (opts.length ? '\nOptions it offered: ' + opts.join(' / ') + '.' : '')
+        + '\nIt could not ask, because ' + why + '. Answer it here and send the item back, or handle it yourself.'
+        + (j.execution_notes ? '\n\nWhat it had established so far: ' + clip(j.execution_notes, 1500) : ''));
+    }
+
     const channel = clip(j.proposed_action?.channel, 20).toLowerCase();
     const external = it.external || j.proposed_action?.sends_outside === true || channel === 'email' || channel === 'sms';
     const cited: any[] = Array.isArray(j.__sources) ? j.__sources : [];
@@ -239,6 +282,9 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
         summary: clip(it.summary, 16000) + '\n\nStep ' + stuckKid.step_no + ' of ' + plan.steps.length + ' needed you, so the project stopped there. Open "' + clip(stuckKid.title, 120) + '" to see why. The steps before it are finished.' });
       return 'Step ' + stuckKid.step_no + ' needs you: the project is paused.';
     }
+    // A step waiting on the owner's answer is not stuck: answering it starts the project moving again.
+    const askingKid = kids.find((c) => c.status === 'Waiting on You');
+    if (askingKid) return 'Step ' + askingKid.step_no + ' of ' + plan.steps.length + ' is waiting on your answer.';
     const finished = kids.filter((c) => DONE.includes(c.status));
     if (finished.length < plan.steps.length) {
       const next = finished.length + 1;
@@ -259,6 +305,25 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
       plan: { missing_info: open, execution: { notes: clip(j.execution_notes, 2000) } } }, results.map(({ fixable, ...r }) => r));
     return 'All ' + plan.steps.length + ' steps done and assembled. Rule checks: ' + results.filter((r) => r.passed).length + ' passed, ' + results.filter((r) => !r.passed).length + ' failed.';
   };
+
+  // A question nobody answers becomes an ordinary escalation, so no work sits parked for ever.
+  // This costs no model call, so it runs before the budget is spent below.
+  const staleHours = Math.max(1, Number(settings.question_stale_hours ?? 72));
+  const { data: parkedItems } = await sb.from('work_items').select('item_id,title,entity,reviewer_agent,status')
+    .eq('tenant_id', tenant).eq('status', 'Waiting on You');
+  for (const p of parkedItems || []) {
+    if (paused.includes(p.entity) || !agentNames.includes(p.reviewer_agent)) continue;
+    const { data: open } = await sb.from('item_questions').select('question,asked_at')
+      .eq('item_id', p.item_id).is('answer', null).order('asked_at').limit(1);
+    const asked = open?.[0]?.asked_at;
+    if (!asked || Date.now() - new Date(asked).getTime() < staleHours * 3600000) continue;
+    try {
+      const moved = await step(p, p.reviewer_agent, 'Waiting on You', { status: 'Escalated to Founder',
+        review_notes: 'This waited ' + staleHours + ' hours for an answer to: "' + clip(open![0].question, 200)
+          + '" and none came, so it is with you now. Answer it and send the item back, or handle it yourself.' });
+      if (moved) steps.push({ item_id: p.item_id, title: clip(p.title, 80), step: 'Waiting on You', result: 'Waited ' + staleHours + 'h for an answer: sent to you.' });
+    } catch { /* a parked item that cannot be moved is left parked */ }
+  }
 
   for (const it of todo) {
     // A step with live search can take over a minute, so no new step starts late in the run.
@@ -328,8 +393,12 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
       } else if (it.status === 'Needs Revision') {
         result = await draft(it, 'Needs Revision', src);
       } else if (it.status === 'In Progress') {
+        if (!agentNames.includes(it.assigned_executor)) continue;
+        // The owner has just answered the agent's question: carry on from it now, rather than waiting out
+        // the stuck-item timer below. The answer itself reaches the agent through owner_answers.
+        if (justAnswered(it)) { result = await draft(it, 'In Progress', src); if (result) steps.push({ item_id: it.item_id, title: clip(it.title, 80), step: 'answered', result }); continue; }
         // Recovery: an agent took the item and no draft landed.
-        if (!agentNames.includes(it.assigned_executor) || Date.now() - new Date(it.updated_at).getTime() < 330000) continue;
+        if (Date.now() - new Date(it.updated_at).getTime() < 330000) continue;
         const { count: tries } = await sb.from('agent_audit_log').select('id', { count: 'exact', head: true }).eq('item_id', it.item_id).eq('action', 'recovery');
         if ((tries || 0) >= 2) {
           // Two recoveries have already failed: a person decides instead of the agent trying for ever.

@@ -91,6 +91,7 @@ function Board({ email }: { email: string }) {
   const [fStatus, setFStatus] = useState('All');
   const [fPriority, setFPriority] = useState('All');
   const [sel, setSel] = useState<string>('');
+  const [ans, setAns] = useState<Record<string, string>>({});
   const [cap, setCap] = useState('');
   const [mc, setMc] = useState('');
   const [agentNote, setAgentNote] = useState('');
@@ -123,7 +124,7 @@ function Board({ email }: { email: string }) {
   const [fActor, setFActor] = useState('All');
 
   const load = useCallback(async () => {
-    const [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings, conns, fails, standing, people, promo, sent, watches, customs, routines, spend, trials] = await Promise.all([
+    const [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings, conns, fails, standing, people, promo, sent, watches, customs, routines, spend, trials, questions] = await Promise.all([
       supabase.from('tenants').select('*').limit(1),
       supabase.from('entities').select('*').eq('active', true).order('sort'),
       supabase.from('actors').select('*').eq('active', true).order('name'),
@@ -145,12 +146,13 @@ function Board({ email }: { email: string }) {
       supabase.from('routines').select('*').order('created_at'),
       supabase.rpc('spend_board', { p_days: 7 }),
       supabase.from('template_trials').select('*'),
+      supabase.from('item_questions').select('*').order('asked_at'),
     ]);
     const bad = [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings].find((r) => r.error);
     if (bad) { setErr(bad.error!.message); return; }
     setD({
       tenant: tenants.data![0], entities: entities.data, actors: actors.data, statuses: statuses.data,
-      transitions: transitions.data, items: items.data, log: log.data, rules: rules.data, feeds: feeds.data, settings: settings.data![0], conns: conns.data || [], standing: standing.data || [], people: people.data || [], promo: promo.data || [], sent: sent.data || [], watches: watches.data || [], customs: customs.data || [], routines: routines.data || [], spend: spend.data || null, trials: trials.data || [],
+      transitions: transitions.data, items: items.data, log: log.data, rules: rules.data, feeds: feeds.data, settings: settings.data![0], conns: conns.data || [], standing: standing.data || [], people: people.data || [], promo: promo.data || [], sent: sent.data || [], watches: watches.data || [], customs: customs.data || [], routines: routines.data || [], spend: spend.data || null, trials: trials.data || [], questions: questions.data || [],
       fails: (fails.data || []).reduce((m: Record<string, number>, r: any) => { m[r.item_id] = (m[r.item_id] || 0) + 1; return m; }, {}),
     });
   }, []);
@@ -237,9 +239,13 @@ function Board({ email }: { email: string }) {
     const byEP = d.items.filter((i: Item) => (fEntity === 'All' || i.entity === fEntity) && (fPriority === 'All' || i.priority === fPriority));
     const rows = byEP.filter((i: Item) => inSet(i.status));
     const needs = byEP.filter((i: Item) => i.status === 'Escalated to Founder');
+    // Items parked on a question of their own, each with the question still open.
+    const openQ: Record<string, any> = {};
+    (d.questions || []).filter((q: any) => !q.answer).forEach((q: any) => { openQ[q.item_id] = q; });
+    const asking = byEP.filter((i: Item) => i.status === 'Waiting on You' && openQ[i.item_id]);
     const itemById: Record<string, Item> = {};
     d.items.forEach((i: Item) => { itemById[i.item_id] = i; });
-    return { grpOf, color, n, inSet, rows, needs, itemById };
+    return { grpOf, color, n, inSet, rows, needs, asking, openQ, itemById };
   }, [d, fEntity, fStatus, fPriority]);
 
   if (err && !d) return <div className='wrap'><p className='err'>{err}</p><button className='btn' onClick={() => supabase.auth.signOut()}>Sign out</button></div>;
@@ -253,7 +259,7 @@ function Board({ email }: { email: string }) {
       </div>
     );
   }
-  const { grpOf, color, n, rows, needs, itemById } = derived;
+  const { grpOf, color, n, rows, needs, asking, openQ, itemById } = derived;
   const isOwner = d.people.some((p: any) => p.email.toLowerCase() === String(email).toLowerCase() && p.role === 'owner');
   const all: Item[] = d.items;
   const selected: Item | undefined = sel ? itemById[sel] : undefined;
@@ -261,7 +267,7 @@ function Board({ email }: { email: string }) {
   const stale = all.filter((i) => i.status === 'Escalated to Founder' && Date.now() - new Date(i.updated_at).getTime() > staleMs);
 
   const kpiSub: Record<string, string> = {
-    needs_you: n(all, (i) => i.status === 'Escalated to Founder' && (i.priority === 'High' || i.priority === 'Critical')) + ' high priority · your sign-off only',
+    needs_you: n(all, (i) => i.status === 'Waiting on You') + ' waiting on an answer · ' + n(all, (i) => i.status === 'Escalated to Founder' && (i.priority === 'High' || i.priority === 'Critical')) + ' high priority',
     with_agents: n(all, (i) => i.status === 'In Progress') + ' in progress · ' + n(all, (i) => i.status === 'Queued') + ' queued · ' + n(all, (i) => i.status === 'Ingested') + ' ingested',
     in_review: n(all, (i) => i.status === 'Pending Review') + ' pending review · ' + n(all, (i) => i.status === 'Needs Revision') + ' needs revision',
     cleared: n(all, (i) => i.status === 'Approved') + ' approved · ' + n(all, (i) => i.status === 'Completed') + ' completed · ' + n(all, (i) => i.status === 'Filed') + ' filed',
@@ -311,6 +317,18 @@ function Board({ email }: { email: string }) {
     } catch { setMsNote('The connection could not start.'); }
   };
   const update = (id: string, patch: any) => act(supabase.from('work_items').update(patch).eq('item_id', id));
+
+  // Answering a question hands the item straight back to the agent that asked, which picks it up on its next run.
+  const answer = async (qid: string, text: string) => {
+    const t = text.trim();
+    if (!t) return;
+    setErr('');
+    const { data, error } = await supabase.rpc('question_answer', { p_question: qid, p_answer: t });
+    if (error) { setErr(error.message); return; }
+    if (data && data.ok === false) { setErr(data.why || 'That answer was not accepted.'); return; }
+    setAns((p) => ({ ...p, [qid]: '' }));
+    await load();
+  };
 
   const ql = q.trim().toLowerCase();
   const logRows = d.log.filter((l: any) => {
@@ -453,7 +471,38 @@ function Board({ email }: { email: string }) {
 
           {view === 'needs' && (
             <>
-              {needs.length === 0 && <div className='empty'>Nothing is waiting on you for these filters.</div>}
+              {needs.length === 0 && asking.length === 0 && <div className='empty'>Nothing is waiting on you for these filters.</div>}
+
+              {/* An agent stopped because it needs one thing only you have. Answering sends it straight back to work. */}
+              {asking.map((i: Item) => {
+                const q = openQ[i.item_id];
+                const typed = ans[q.id] ?? '';
+                return (
+                  <div key={i.item_id} className='box card' style={{ borderLeft: '4px solid #B54708' }}>
+                    <div className='meta'><Ent k={i.entity} /><span>{i.category}</span><span>Asked {age(q.asked_at)}</span></div>
+                    <div style={{ fontSize: 16, fontWeight: 600 }}>{i.title}</div>
+                    <div style={{ background: '#FFFAEB', border: '1px solid #FEDF89', borderRadius: 8, padding: '10px 12px' }}>
+                      <div className='muted' style={{ fontSize: 13 }}><b style={{ color: 'var(--ink)' }}>{q.asked_by}</b> cannot finish without this:</div>
+                      <div style={{ fontSize: 15, fontWeight: 600, lineHeight: 1.45, marginTop: 4 }}>{q.question}</div>
+                    </div>
+                    {Array.isArray(q.options) && q.options.length > 0 && (
+                      <div className='row' style={{ gap: 8, flexWrap: 'wrap' }}>
+                        {q.options.map((o: string, k: number) => (
+                          <button key={k} className='btn go' style={{ fontSize: 14 }} onClick={() => answer(q.id, o)}>{o}</button>
+                        ))}
+                      </div>
+                    )}
+                    <textarea rows={2} placeholder='Or answer in your own words' value={typed}
+                      onChange={(e) => setAns((p) => ({ ...p, [q.id]: e.target.value }))}
+                      onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) answer(q.id, typed); }} />
+                    <div className='row' style={{ gap: 8 }}>
+                      <button className='btn go' disabled={!typed.trim()} onClick={() => answer(q.id, typed)}>Answer and send it back</button>
+                      <button className='btn' onClick={() => setSel(i.item_id)}>Open the item</button>
+                    </div>
+                    <p className='note'>Your answer is the agent&apos;s instruction and overrides anything earlier that conflicts with it. It resumes on the next run, within a few minutes.</p>
+                  </div>
+                );
+              })}
               {(() => {
                 const clean = needs.filter((i: Item) => !d.fails[i.item_id]);
                 const chosen = clean.filter((i: Item) => picked.includes(i.item_id));
@@ -1008,6 +1057,24 @@ function Details({ item, d, color, update, close, authed, reload }: any) {
           </div>
         )}
         {item.review_notes && <div className='col'><span className='lab'>Reviewer note</span><span style={{ fontSize: 14, lineHeight: 1.45, whiteSpace: 'pre-wrap' }}>{item.review_notes}</span></div>}
+        {(() => {
+          // Every question put to you on this item, and what you said. This is the record of what was decided and when.
+          const qs = (d.questions || []).filter((q: any) => q.item_id === item.item_id);
+          if (!qs.length) return null;
+          return (
+            <div className='col' style={{ gap: 6 }}>
+              <span className='lab'>Questions and your answers</span>
+              {qs.map((q: any) => (
+                <div key={q.id} style={{ fontSize: 14, lineHeight: 1.45, borderLeft: '3px solid #EAECF0', paddingLeft: 10 }}>
+                  <div><b>{q.asked_by}</b> asked, {when(q.asked_at)}: {q.question}</div>
+                  {q.answer
+                    ? <div style={{ color: '#027A48' }}>You answered, {when(q.answered_at)}: {q.answer}</div>
+                    : <div style={{ color: '#B54708' }}>Not answered yet. The item is parked until it is.</div>}
+                </div>
+              ))}
+            </div>
+          );
+        })()}
         <div className='col' style={{ gap: 6 }}>
           <span className='lab'>History</span>
           {history.map((h: any) => <div key={h.id} className='hist'><span>{when(h.created_at)}</span><span><b>{h.actor}</b> · {h.action === 'status_change' ? h.from_status + ' to ' + h.to_status : h.action.replace('_', ' ')}{h.note && h.action !== 'captured' && h.action !== 'ingested' ? ': ' + h.note : ''}</span></div>)}
