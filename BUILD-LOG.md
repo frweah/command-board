@@ -170,3 +170,15 @@ Not done in Phase 1
 - Migration 0016 and `/api/routines/run`: routines. A routine raises an item on a schedule and hands it straight
   to its agent at tier 3. The board raises due routines every ten minutes while open. Seeded: Job search weekly
   shortlist. Not yet possible: running with the board closed (needs a server-side key and a scheduler).
+
+## 11 Dec 2026, evening: Grok time limit, spend cap, Zion work list routine
+
+- Grok requests may now run 270 s (was 170 s): the first job shortlist was cut off at 171 s. The agent is told its time limit.
+- Daily spend cap raised from $5 to $15 at the owner's instruction.
+- Migration 0017: a routine may name a feed. `zion_next_steps` gives the Zion specialist the CRM's own what-is-next
+  list (`command_board.zion_next_steps()`), read live at each step and never stored on the item. `lib/zionfeed.ts`
+  drops the hand-typed wording of tasks and counselor follow-ups, so a name typed into a task title cannot reach the
+  model or the draft; a client is only ever a link into the CRM. The feed can only be attached to a Zion Voc Rehab
+  routine, which runs on Azure only. Nothing was changed in the CRM database.
+- Seeded routine "Zion work list" (Zion specialist agent, every 24 h).
+- Not in the feed: which staff member each row belongs to. The CRM has it (`who`); the board's door does not return it.

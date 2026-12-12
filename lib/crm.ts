@@ -50,3 +50,13 @@ export async function crmNextCount(): Promise<{ count: number | null; why?: stri
   const r = await run<number>('select count(*)::int as v from command_board.zion_next_steps()', []);
   return r.ok ? { count: r.value ?? null } : { count: null, why: r.why };
 }
+
+export type CrmStep = { client: string | null; when: string | null; kind: string; href: string; severity: number; what: string };
+
+// The CRM's own what-is-next list for the owner. Read live for the agent and never stored. The CRM decides what
+// is due; nothing here re-derives it. No client name is in a row: a client is the link to their page.
+export async function crmNextSteps(): Promise<{ rows: CrmStep[] | null; why?: string }> {
+  const r = await run<any[]>(
+    `select coalesce(json_agg(json_build_object('client', client_id, 'when', "when", 'kind', kind, 'href', action_href, 'severity', severity, 'what', what)), '[]'::json) as v from command_board.zion_next_steps()`, []);
+  return r.ok ? { rows: (r.value || []) as CrmStep[] } : { rows: null, why: r.why };
+}

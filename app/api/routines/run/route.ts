@@ -25,6 +25,7 @@ export async function POST(req: Request) {
     if (!agent?.active) { await note('Not raised: ' + r.agent + ' is switched off.'); continue; }
     if ((s.paused_entities || []).includes(r.entity)) { await note('Not raised: ' + r.entity + ' is paused.'); continue; }
     if (!triager) { await note('Not raised: no triage agent is active.'); continue; }
+    if (r.feed === 'zion_next_steps' && !process.env.ZION_CRM_DB_PASSWORD) { await note('Not raised: the Zion CRM connection is not set up.'); continue; }
     const period = body.id ? 'now-' + Date.now() : String(Math.floor(Date.now() / (r.every_hours * 3600000)));
     const when = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Denver', dateStyle: 'medium' }).format(new Date());
     const { data: id, error } = await m.sb.rpc('agent_ingest', {

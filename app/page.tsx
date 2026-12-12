@@ -702,7 +702,7 @@ function Board({ email }: { email: string }) {
                 {d.routines.length === 0 && <span className='muted' style={{ fontSize: 14 }}>No routines yet.</span>}
                 {d.routines.map((r: any) => (
                   <div key={r.id} className='box col' style={{ padding: 12, gap: 6 }}>
-                    <span style={{ fontSize: 14 }}><b>{r.title}</b> <span className='muted'>· {r.agent} · every {r.every_hours >= 24 ? Math.round(r.every_hours / 24) + ' d' : r.every_hours + ' h'} · {r.active ? 'on' : 'paused'}</span></span>
+                    <span style={{ fontSize: 14 }}><b>{r.title}</b> <span className='muted'>· {r.agent} · every {r.every_hours >= 24 ? Math.round(r.every_hours / 24) + ' d' : r.every_hours + ' h'} · {r.active ? 'on' : 'paused'}{r.feed === 'zion_next_steps' ? ' · reads the Zion CRM what-is-next list live' : ''}</span></span>
                     <span className='muted' style={{ fontSize: 13 }}>{r.instruction}</span>
                     <span className='muted' style={{ fontSize: 13 }}>{r.last_run_at ? 'Last raised ' + new Date(r.last_run_at).toLocaleString() + '. ' : 'Not raised yet. '}{r.last_result || ''}</span>
                     <div className='row' style={{ gap: 8 }}>
