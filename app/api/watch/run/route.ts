@@ -14,7 +14,7 @@ Output only JSON: {"new": true|false, "headline": "under 110 characters", "summa
 // Looks into the watch topics that are due. At most two per call, one item per topic per day, and only when something is new.
 // Pass {id} to run one topic now. Zion Voc Rehab and Personal Care topics are refused: those never go to an outside model.
 export async function POST(req: Request) {
-  const m = await member(req);
+  const m = await member(req, { scheduler: true });
   if (!m) return Response.json({ ok: false, message: 'Sign in first.' }, { status: 401 });
   const body: any = await req.json().catch(() => ({}));
   const { data: st } = await m.sb.from('tenant_settings').select('tenant_id,agents_paused,daily_spend_cap_usd').limit(1);
@@ -57,4 +57,9 @@ export async function POST(req: Request) {
     out.push('"' + w.topic.slice(0, 50) + '": ' + (j.new === true ? 'something new' : 'nothing new') + '.');
   }
   return Response.json({ ok: true, ran: due.length, message: due.length ? out.join(' ') : 'Nothing is due.' });
+}
+
+// The scheduler calls with GET. It does exactly what the button does.
+export async function GET(req: Request) {
+  return POST(new Request(req.url, { method: 'POST', headers: { authorization: req.headers.get('authorization') || '', 'content-type': 'application/json' }, body: '{}' }));
 }

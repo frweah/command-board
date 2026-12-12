@@ -113,6 +113,8 @@ function Board({ email }: { email: string }) {
   const [ne, setNe] = useState('');
   const [rt, setRt] = useState({ agent: '', title: '', instruction: '', every_hours: 168, entity: 'Executive' });
   const [rn, setRn] = useState('');
+  const [un, setUn] = useState<{ ready: boolean; message: string } | null>(null);
+  useEffect(() => { (async () => { try { const { data } = await supabase.auth.getSession(); const r = await fetch('/api/unattended', { headers: { authorization: 'Bearer ' + (data.session?.access_token || '') } }); const j = await r.json(); if (j.ok) setUn({ ready: j.ready, message: j.message }); } catch { /* shown as unknown */ } })(); }, []);
   const [day, setDay] = useState<any>(null);
   const [q, setQ] = useState('');
   const [fActor, setFActor] = useState('All');
@@ -698,7 +700,8 @@ function Board({ email }: { email: string }) {
                 </div>}
               </div>
               <div className='box card'><h2 style={{ fontSize: 15 }}>Routines</h2>
-                <p className='muted' style={{ fontSize: 14 }}>Standing jobs for your agents: a weekly shortlist, a Friday summary, a monthly report. When one is due, the agent does it and the result arrives in Needs you. They run while the board is open in a browser.</p>
+                <p className='muted' style={{ fontSize: 14 }}>Standing jobs for your agents: a weekly shortlist, a Friday summary, a monthly report. When one is due, the agent does it and the result arrives in Needs you.</p>
+                <p style={{ fontSize: 14 }}><b>Working on its own:</b> {un ? (un.ready ? un.message : 'Off. ' + un.message + ' Until then, mail, routines, watches and agents run only while the board is open in a browser.') : 'checking…'}</p>
                 {d.routines.length === 0 && <span className='muted' style={{ fontSize: 14 }}>No routines yet.</span>}
                 {d.routines.map((r: any) => (
                   <div key={r.id} className='box col' style={{ padding: 12, gap: 6 }}>

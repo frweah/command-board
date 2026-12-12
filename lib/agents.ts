@@ -61,7 +61,9 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
   // Marketing copy is written on the Azure model until Meta is set up; set MARKETING_MODEL=muse on the server to move it to Muse.
   const marketingOn: 'azure' | 'muse' = process.env.MARKETING_MODEL === 'muse' ? 'muse' : 'azure';
   const providerFor = (who: string, entity: string): 'azure' | 'grok' | 'grok-light' | 'muse' => (AZURE_ONLY.includes(entity) ? 'azure' : who === researcher ? 'grok' : who === marketer ? marketingOn : customOf(who)?.engine === 'grok' ? 'grok' : customOf(who)?.engine === 'grok-light' ? 'grok-light' : 'azure');
-  const people = (actors || []).filter((a: any) => a.kind === 'person').map((a: any) => a.name);
+  // The runner account is how the scheduler signs in. It is not a person to hand work to.
+  const runner = String(process.env.BOARD_RUNNER_EMAIL || '').toLowerCase();
+  const people = (actors || []).filter((a: any) => a.kind === 'person' && String(a.name).toLowerCase() !== runner).map((a: any) => a.name);
   const paused: string[] = settings.paused_entities || [];
 
   const { data: items } = await sb.from('work_items').select('*').eq('tenant_id', tenant)
@@ -239,7 +241,7 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
         result = await draft(it, 'Needs Revision', src);
       } else if (it.status === 'In Progress') {
         // Recovery: an agent took the item and no draft landed.
-        if (!agentNames.includes(it.assigned_executor) || Date.now() - new Date(it.updated_at).getTime() < 180000) continue;
+        if (!agentNames.includes(it.assigned_executor) || Date.now() - new Date(it.updated_at).getTime() < 330000) continue;
         const { count: tries } = await sb.from('agent_audit_log').select('id', { count: 'exact', head: true }).eq('item_id', it.item_id).eq('action', 'recovery');
         if ((tries || 0) >= 2) {
           // Two recoveries have already failed: a person decides instead of the agent trying for ever.

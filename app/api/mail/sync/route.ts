@@ -8,7 +8,7 @@ export const maxDuration = 60;
 // Turns new mail into board items. An item holds the sender, the subject line and a pointer to the message:
 // the body stays in the mailbox. Each message becomes one item, once. At most 10 new items per run.
 export async function POST(req: Request) {
-  const m = await member(req);
+  const m = await member(req, { scheduler: true });
   if (!m) return Response.json({ ok: false, message: 'Sign in first.' }, { status: 401 });
   const [{ data: settings }, { data: conns }] = await Promise.all([m.sb.from('tenant_settings').select('tenant_id,mail_reader,agents_paused').limit(1), m.sb.from('connections').select('name,account')]);
   const s = settings?.[0];
@@ -44,4 +44,9 @@ export async function POST(req: Request) {
     }
   }
   return Response.json({ ok: true, added, message: (added ? added + ' new email' + (added === 1 ? '' : 's') + ' added to the board.' : 'No new mail to add.') + (notes.length ? ' ' + notes.join('; ') + '.' : '') });
+}
+
+// The scheduler calls with GET. It does exactly what the button does.
+export async function GET(req: Request) {
+  return POST(new Request(req.url, { method: 'POST', headers: { authorization: req.headers.get('authorization') || '', 'content-type': 'application/json' }, body: '{}' }));
 }

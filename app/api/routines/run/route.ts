@@ -5,7 +5,7 @@ export const dynamic = 'force-dynamic';
 // Raises the routines that are due. Each becomes one item handed straight to its agent, at tier 3 so the result
 // comes to the owner. At most three per call; a routine is raised once per period. Pass {id} to raise one now.
 export async function POST(req: Request) {
-  const m = await member(req);
+  const m = await member(req, { scheduler: true });
   if (!m) return Response.json({ ok: false, message: 'Sign in first.' }, { status: 401 });
   const body: any = await req.json().catch(() => ({}));
   const [{ data: st }, { data: actors }, { data: all }] = await Promise.all([
@@ -42,4 +42,9 @@ export async function POST(req: Request) {
     if (!e2) raised++;
   }
   return Response.json({ ok: true, raised, message: due.length ? out.join(' ') : 'Nothing is due.' });
+}
+
+// The scheduler calls with GET. It does exactly what the button does.
+export async function GET(req: Request) {
+  return POST(new Request(req.url, { method: 'POST', headers: { authorization: req.headers.get('authorization') || '', 'content-type': 'application/json' }, body: '{}' }));
 }

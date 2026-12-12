@@ -182,3 +182,8 @@ Not done in Phase 1
   routine, which runs on Azure only. Nothing was changed in the CRM database.
 - Seeded routine "Zion work list" (Zion specialist agent, every 24 h).
 - Not in the feed: which staff member each row belongs to. The CRM has it (`who`); the board's door does not return it.
+- Unattended runs (built, off until the owner finishes setup): `vercel.json` schedules mail, routines, watches and
+  the agent chain. A scheduled call carries `CRON_SECRET` and signs in as the runner account
+  (`BOARD_RUNNER_EMAIL` / `BOARD_RUNNER_PASSWORD`), an ordinary delegate member, so row-level security and every
+  guard apply unchanged. No database function or guard was altered and no service key is used. `/api/send` refuses
+  the scheduler: nothing is sent without a person. Stuck-item recovery now waits 330 s (a Grok call may take 270 s).
