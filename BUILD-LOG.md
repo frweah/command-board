@@ -203,3 +203,13 @@ Not done in Phase 1
   failed and the first owner brief stated that no accounts were connected, which was false. The feed now reads
   name and account, the admin digest resolves each mailbox to its real address instead of saying "own inbox", and
   the spending line carries the time it was read, since the run itself adds to the total.
+- Migrations 0020 and 0021: the five message templates and the trial record. The templates were taken from the
+  owner's own sent mail (50 messages read across both mailboxes on 11 Dec 2026) and stored in
+  `standing_approvals` with `approved_at` null, so each one clears nothing. A trigger keeps `work_items.agent_draft`
+  as the agent last wrote it, and `lib/trials.ts` compares that against what the owner approved: a word-for-word
+  approval lengthens the clean run, any edit resets it to zero. Reaching the threshold (20 by default, in
+  `tenant_settings.trial_threshold`) only tells the owner it looks ready; nothing sends until he sets approved_at.
+  Triage is given the template categories so an item that plainly fits one carries the exact category pair.
+- Known blocker, for the owner: `tier_floors` holds Insurance, Mortgage and Tax at tier 3 for every category, and
+  `tier_floor` takes the highest matching row, so an Axiom appointment confirmation can never clear at tier 2 as
+  the floors stand. Letting it through means changing that function or that row, which is the owner's call.

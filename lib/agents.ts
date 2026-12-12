@@ -9,6 +9,7 @@ import { fetchWarrants, authNumbers } from './warrants';
 import { crmPayments, crmNextSteps } from './crm';
 import { zionWorkContext } from './zionfeed';
 import { boardSnapshot, adminDigest } from './feeds';
+import { scoreTrials } from './trials';
 import { standingFor, type Standing } from './standing';
 import { parseRef, readMessage, groupOf } from './mail';
 import { askGrok, askMuse, XAI_RATE, XAI_LIGHT_RATE, XAI_LIGHT_MODEL, MUSE_RATE } from './providers';
@@ -33,7 +34,7 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
     sb.from('actors').select('name,kind,role,active,instructions,engine,home_entity').eq('tenant_id', tenant),
     sb.from('rule_checks').select('entity,rule_key,description,severity').eq('tenant_id', tenant).eq('active', true),
     sb.from('model_usage').select('*').eq('tenant_id', tenant).order('day', { ascending: false }).limit(1),
-    sb.from('standing_approvals').select('entity,category,template,recipient_class,approved_at,revoked_at').eq('tenant_id', tenant),
+    sb.from('standing_approvals').select('id,entity,category,template,recipient_class,approved_at,revoked_at').eq('tenant_id', tenant),
   ]);
   if (!settings) return { ok: false, message: 'Settings could not be read.', steps, remaining: 0 };
   if (settings.agents_paused) return { ok: true, message: 'Agents are paused.', paused: true, steps, remaining: 0 };
@@ -66,6 +67,8 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
   const runner = String(process.env.BOARD_RUNNER_EMAIL || '').toLowerCase();
   const people = (actors || []).filter((a: any) => a.kind === 'person' && String(a.name).toLowerCase() !== runner).map((a: any) => a.name);
   const paused: string[] = settings.paused_entities || [];
+
+  try { await scoreTrials(sb, tenant, settings, (standing || []) as Standing[]); } catch { /* scoring never blocks the run */ }
 
   const { data: items } = await sb.from('work_items').select('*').eq('tenant_id', tenant)
     .in('status', ['Pending Review', 'Needs Revision', 'In Progress', 'Queued', 'Ingested']).order('created_at').limit(50);
@@ -213,7 +216,8 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
             ...(researcher ? [researcher + ' (research, monitoring and fact-finding with live web search; produces internal findings, not client messages)'] : []),
             ...(marketer ? [marketer + ' (marketing copy, newsletters and social posts; never for Zion Voc Rehab or Personal Care)'] : []),
             ...customs.map((c) => c.name + ' (' + clip(String(c.instructions).replace(/\s+/g, ' '), 150) + ')'), ...people];
-          const j = await ask(TRIAGE, { item: view(it), context: src.context, entities: entityKeys, actors: roster },
+          const j = await ask(TRIAGE, { item: view(it), context: src.context, entities: entityKeys, actors: roster,
+            template_categories: (standing || []).filter((x: any) => !x.revoked_at).map((x: any) => x.entity + ' / ' + x.category) },
             (x) => typeof x?.triage_summary === 'string' && PRIORITIES.includes(x?.priority), 'azure', { item: it.item_id, actor: triager, purpose: 'triage' });
           if (!j) {
             if (stopped) result = stopped;

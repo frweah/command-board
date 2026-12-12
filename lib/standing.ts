@@ -1,6 +1,6 @@
 // Tier 2: a draft clears without the owner only when it matches a template the owner approved, word for word
 // apart from the {placeholders}. Entity and category alone are never enough.
-export type Standing = { entity: string; category: string; template: string; recipient_class: string; approved_at: string | null; revoked_at: string | null };
+export type Standing = { id?: string; entity: string; category: string; template: string; recipient_class: string; approved_at: string | null; revoked_at: string | null };
 
 const squash = (s: string) => s.replace(/\r/g, '').replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{2,}/g, '\n').trim();
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

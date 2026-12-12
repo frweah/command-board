@@ -31,7 +31,8 @@ Rules
    nobody at the business is asked to reply, decide, pay, sign, attend or
    meet a date, and it does not concern a client's own matter. Newsletters,
    bulletins, receipts and automatic notices are examples. When unsure, false.
-8. Output only JSON matching the schema.
+8. template_categories lists the entity and category of each message template the owner keeps. When the item plainly is one of those (a counselor sending an authorization, a counselor sending a referral, a client confirming an appointment), set entity and category to exactly that pair, spelled as given. Never force a fit: anything else keeps the category you would have chosen.
+9. Output only JSON matching the schema.
 
 Output schema
 {

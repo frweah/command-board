@@ -120,7 +120,7 @@ function Board({ email }: { email: string }) {
   const [fActor, setFActor] = useState('All');
 
   const load = useCallback(async () => {
-    const [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings, conns, fails, standing, people, promo, sent, watches, customs, routines, spend] = await Promise.all([
+    const [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings, conns, fails, standing, people, promo, sent, watches, customs, routines, spend, trials] = await Promise.all([
       supabase.from('tenants').select('*').limit(1),
       supabase.from('entities').select('*').eq('active', true).order('sort'),
       supabase.from('actors').select('*').eq('active', true).order('name'),
@@ -141,12 +141,13 @@ function Board({ email }: { email: string }) {
       supabase.from('actors').select('*').eq('role', 'custom').order('name'),
       supabase.from('routines').select('*').order('created_at'),
       supabase.rpc('spend_board', { p_days: 7 }),
+      supabase.from('template_trials').select('*'),
     ]);
     const bad = [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings].find((r) => r.error);
     if (bad) { setErr(bad.error!.message); return; }
     setD({
       tenant: tenants.data![0], entities: entities.data, actors: actors.data, statuses: statuses.data,
-      transitions: transitions.data, items: items.data, log: log.data, rules: rules.data, feeds: feeds.data, settings: settings.data![0], conns: conns.data || [], standing: standing.data || [], people: people.data || [], promo: promo.data || [], sent: sent.data || [], watches: watches.data || [], customs: customs.data || [], routines: routines.data || [], spend: spend.data || null,
+      transitions: transitions.data, items: items.data, log: log.data, rules: rules.data, feeds: feeds.data, settings: settings.data![0], conns: conns.data || [], standing: standing.data || [], people: people.data || [], promo: promo.data || [], sent: sent.data || [], watches: watches.data || [], customs: customs.data || [], routines: routines.data || [], spend: spend.data || null, trials: trials.data || [],
       fails: (fails.data || []).reduce((m: Record<string, number>, r: any) => { m[r.item_id] = (m[r.item_id] || 0) + 1; return m; }, {}),
     });
   }, []);
@@ -546,15 +547,28 @@ function Board({ email }: { email: string }) {
               </div>
               <div className='box card'><h2 style={{ fontSize: 15 }}>Standing approvals</h2>
                 <p className='muted' style={{ fontSize: 14 }}>A tier 2 draft clears without you only when it matches one of these templates word for word, apart from the {'{placeholders}'}. Each placeholder takes one short value such as a name, date or time.</p>
+                <p className='muted' style={{ fontSize: 14 }}>A template on trial sends nothing. The board counts how many of its drafts you approved without changing a word, and tells you when it looks ready. Turning it on is always your decision, and one edit restarts the count.</p>
                 {d.standing.length === 0 && <span className='muted' style={{ fontSize: 14 }}>None yet. Every outside message waits for you.</span>}
                 {d.standing.map((x: any) => (
                   <div key={x.id} className='box col' style={{ padding: 12, gap: 6 }}>
                     <div className='row' style={{ justifyContent: 'space-between', alignItems: 'center' }}>
-                      <b style={{ fontSize: 14 }}>{x.entity} · {x.category} · to {x.recipient_class}</b>
+                      <b style={{ fontSize: 14 }}>{x.entity} · {x.category} · to {x.recipient_class}{x.approved_at ? '' : ' · on trial'}</b>
                       {isOwner && <button className='btn warn' style={{ fontSize: 13 }} onClick={() => act(supabase.from('standing_approvals').update({ revoked_at: new Date().toISOString() }).eq('id', x.id))}>Revoke</button>}
                     </div>
                     <span style={{ fontSize: 13, whiteSpace: 'pre-wrap', color: '#344054' }}>{x.template}</span>
-                    <span className='muted' style={{ fontSize: 12 }}>Approved by {x.approved_by} · {x.approved_at ? new Date(x.approved_at).toLocaleDateString() : ''}</span>
+                    {x.approved_at
+                      ? <span className='muted' style={{ fontSize: 12 }}>Sending on its own since {new Date(x.approved_at).toLocaleDateString()}{x.approved_by ? ', approved by ' + x.approved_by : ''}.</span>
+                      : (() => {
+                          const t = d.trials.find((y: any) => y.approval_id === x.id);
+                          const need = Number(d.settings.trial_threshold || 20);
+                          const streak = Number(t?.clean_streak || 0);
+                          const ready = streak >= need;
+                          return <div className='col' style={{ gap: 6 }}>
+                            <span className='muted' style={{ fontSize: 12 }}>{t?.approvals ? streak + ' approved unchanged in a row (' + need + ' needed) · ' + t.approvals + ' used in total · ' + t.edits + ' edited by you · best run ' + t.best_streak : 'No drafts have used this template yet.'}</span>
+                            {ready && <span style={{ fontSize: 13, color: '#067647' }}><b>This looks ready.</b> Turning it on lets a matching draft send without you.</span>}
+                            {isOwner && <div><button className='btn go' style={{ fontSize: 13 }} onClick={() => { if (confirm(ready ? 'Let matching drafts send without you from now on?' : 'Only ' + streak + ' of ' + need + ' clean approvals so far. Turn it on anyway?')) act(supabase.from('standing_approvals').update({ approved_at: new Date().toISOString(), approved_by: email }).eq('id', x.id)); }}>Let this send on its own</button></div>}
+                          </div>;
+                        })()}
                   </div>
                 ))}
                 {d.promo.map((c: any) => (
