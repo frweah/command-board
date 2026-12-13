@@ -668,7 +668,7 @@ function Board({ email }: { email: string }) {
                           return <div className='col' style={{ gap: 6 }}>
                             <span className='muted' style={{ fontSize: 12 }}>{t?.approvals ? streak + ' approved unchanged in a row (' + need + ' needed) · ' + t.approvals + ' used in total · ' + t.edits + ' edited by you · best run ' + t.best_streak : 'No drafts have used this template yet.'}</span>
                             {ready && <span style={{ fontSize: 13, color: '#067647' }}><b>This looks ready.</b> Turning it on lets a matching draft send without you.</span>}
-                            {isOwner && <div><button className='btn go' style={{ fontSize: 13 }} onClick={() => { if (confirm(ready ? 'Let matching drafts send without you from now on?' : 'Only ' + streak + ' of ' + need + ' clean approvals so far. Turn it on anyway?')) act(supabase.from('standing_approvals').update({ approved_at: new Date().toISOString(), approved_by: email }).eq('id', x.id)); }}>Let this send on its own</button></div>}
+                            {isOwner && <div><button className='btn go' style={{ fontSize: 13 }} onClick={() => { if (confirm('Matching drafts will send without you from now on.' + (ready ? '' : streak ? ' ' + streak + ' of ' + need + ' clean approvals so far.' : ' No draft has used this template yet.'))) act(supabase.from('standing_approvals').update({ approved_at: new Date().toISOString(), approved_by: email }).eq('id', x.id)); }}>Let this send on its own</button></div>}
                           </div>;
                         })()}
                   </div>
