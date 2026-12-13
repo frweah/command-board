@@ -1,5 +1,9 @@
 // Coded rule checks. Plain code, no model: this is the layer that does not share the model's blind spots.
-// A check that code cannot confirm yet is recorded as failed, with the reason, so a person decides.
+// A check code cannot confirm is not the same as a check that failed. Recording the first as a blocking failure
+// meant channel_consent failed on every external item forever, needPerson was never empty, and the owner's standing
+// approvals were unreachable code. Those carry soft: true and are recorded as a flag - still shown, no longer
+// holding an item the owner pre-approved. Anything protecting something real stays blocking: texting consent,
+// tax-information consent, licensed sign-off and the warrants check. Approved by the owner, 12 December 2026.
 export type Rule = { entity: string; rule_key: string; description: string; severity: 'block' | 'flag' };
 export type Result = { rule_key: string; description: string; passed: boolean; detail: string | null; severity: string; fixable: boolean };
 import { checkWarrants, type WarrantData } from './warrants';
@@ -21,7 +25,7 @@ const HEALTH = /\b(diagnos\w*|medication\w*|prescri\w*|dementia|diabet\w*|seizur
 const PAYMENT_FOLLOWUP = /(payment|billing|invoice|warrant|usor|authorization)/i;
 
 // Returns null when a rule does not apply to this item.
-function run(key: string, c: Ctx): { passed: boolean; detail: string | null; fixable: boolean } | null {
+function run(key: string, c: Ctx): { passed: boolean; detail: string | null; fixable: boolean; soft?: boolean } | null {
   const t = c.draft || '';
   // Sensitive-data rules read the item's own words as well as the draft. A redraft cannot fix the item, so a person must.
   const it = c.itemText || '';
@@ -33,15 +37,18 @@ function run(key: string, c: Ctx): { passed: boolean; detail: string | null; fix
     case 'no_rate_terms': { const m = t.match(RATE_TERMS); return m ? { passed: false, detail: 'Rate, payment, term or eligibility wording found: "' + m[0].slice(0, 40) + '".', fixable: true } : { passed: true, detail: null, fixable: true }; }
     case 'no_health_detail': { const mi = it.match(HEALTH); if (mi) return inItem(true, 'Health wording ("' + mi[0].slice(0, 40) + '")'); const m = t.match(HEALTH); return m ? { passed: false, detail: 'Health wording found: "' + m[0].slice(0, 40) + '".', fixable: true } : { passed: true, detail: null, fixable: true }; }
     case 'nmls_disclosure': if (!c.external) return null; return /NMLS/i.test(t) ? { passed: true, detail: null, fixable: true } : { passed: false, detail: 'The NMLS and sponsor disclosure line is missing.', fixable: true };
-    case 'zion_sender': if (!c.external) return null; return { passed: false, detail: 'The sender is fixed when it is sent: the board lets Zion mail leave only from a zionvocrehab.com mailbox.', fixable: false };
+    case 'zion_sender': if (!c.external) return null; return { passed: false, soft: true, detail: 'Decided at send time: senderFor refuses Zion mail from any mailbox but zionvocrehab.com.', fixable: false };
     case 'warrants_check': if (!c.external || !PAYMENT_FOLLOWUP.test(c.category + ' ' + t)) return null; return { ...checkWarrants(t, c.warrants ?? null, c.crm), fixable: false };
     case 'counselor_copied': if (!c.external) return null; return { passed: false, detail: 'Recipients are typed by a person at send time. Add the counselor in the copy line if they are not the main recipient.', fixable: false };
     case 'licensed_signoff': if (!c.external) return null; return { passed: false, detail: 'Needs sign-off by the license holder.', fixable: false };
     case 'report_consent': if (!/\b(MVR|CLUE|driver report|claims report)\b/i.test(t)) return null; return { passed: false, detail: UNCONFIRMED + 'report consent is not recorded anywhere the board can read.', fixable: false };
     case 'consent_covers_use': if (!c.external) return null; return { passed: false, detail: UNCONFIRMED + 'client consent records are not connected.', fixable: false };
-    case 'channel_consent': if (!c.external) return null; return { passed: false, detail: UNCONFIRMED + 'consent records are not connected.', fixable: false };
+    case 'channel_consent': if (!c.external) return null;
+      return c.channel === 'sms'
+        ? { passed: false, detail: UNCONFIRMED + 'texting consent is not connected, and a text needs consent on the record.', fixable: false }
+        : { passed: false, soft: true, detail: UNCONFIRMED + 'consent records are not connected.', fixable: false };
     case 'texting_hours': if (!c.external || c.channel !== 'sms') return null; return { passed: false, detail: UNCONFIRMED + 'texting is not connected.', fixable: false };
-    default: return { passed: false, detail: UNCONFIRMED + 'no code exists for this rule.', fixable: false };
+    default: return { passed: false, soft: true, detail: UNCONFIRMED + 'no code exists for this rule.', fixable: false };
   }
 }
 
@@ -51,7 +58,8 @@ export function runRules(rules: Rule[], c: Ctx): Result[] {
     if (r.entity !== 'All' && r.entity !== c.entity) continue;
     const x = run(r.rule_key, c);
     if (!x) continue;
-    out.push({ rule_key: r.rule_key, description: r.description, severity: r.severity, ...x });
+    const { soft, ...res } = x;
+    out.push({ rule_key: r.rule_key, description: r.description, severity: soft && r.severity === 'block' ? 'flag' : r.severity, ...res });
   }
   return out;
 }
