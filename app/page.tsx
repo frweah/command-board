@@ -312,6 +312,21 @@ function Board({ email }: { email: string }) {
   };
   const update = (id: string, patch: any) => act(supabase.from('work_items').update(patch).eq('item_id', id));
 
+  // Take an item off the list without sending anything. A question parked on you has to come back
+  // through Escalated to Founder first, because that is the only move the database allows from there.
+  const takeOff = async (i: Item) => {
+    if (i.status === 'Waiting on You') {
+      const { error } = await supabase.from('work_items').update({ status: 'Escalated to Founder' })
+        .eq('item_id', i.item_id).eq('status', 'Waiting on You');
+      if (error) { setErr(error.message); return false; }
+    }
+    const { error } = await supabase.from('work_items').update({ status: 'Completed' }).eq('item_id', i.item_id);
+    if (error) { setErr(error.message); return false; }
+    return true;
+  };
+  const removeOne = async (i: Item) => { setErr(''); await takeOff(i); await load(); };
+  const removeMany = async (list: Item[]) => { setErr(''); for (const i of list) { if (!(await takeOff(i))) break; } setPicked([]); await load(); };
+
   // Answering a question hands the item straight back to the agent that asked, which picks it up on its next run.
   const answer = async (qid: string, text: string) => {
     const t = text.trim();
@@ -483,6 +498,7 @@ function Board({ email }: { email: string }) {
                     <div className='row' style={{ gap: 8 }}>
                       <button className='btn go' disabled={!typed.trim()} onClick={() => answer(q.id, typed)}>Answer and send it back</button>
                       <button className='btn' onClick={() => setSel(i.item_id)}>Open the item</button>
+                      <button className='btn' style={{ marginLeft: 'auto' }} onClick={() => removeOne(i)}>Remove</button>
                     </div>
                   </div>
                 );
@@ -499,13 +515,18 @@ function Board({ email }: { email: string }) {
                       for (const i of chosen) { const { error } = await supabase.from('work_items').update({ status: i.external ? 'Approved' : 'Completed' }).eq('item_id', i.item_id).eq('status', 'Escalated to Founder'); if (error) { setErr(error.message); break; } }
                       setPicked([]); await load();
                     }}>Approve selected ({chosen.length})</button>
+                    <button className='btn' disabled={!chosen.length} onClick={() => removeMany(chosen)}>Remove selected ({chosen.length})</button>
+                    <button className='btn' style={{ marginLeft: 'auto' }}
+                      onClick={() => { if (confirm('Take all ' + needs.length + ' items off the list? Nothing is sent and nothing is deleted - they move to Completed and stay searchable under Status.')) removeMany(needs); }}>
+                      Remove all {needs.length}</button>
                   </div>);
               })()}
               {needs.map((i: Item) => (
                 <div key={i.item_id} className='box card'>
                   <div className='meta'><Ent k={i.entity} /><span>{i.category}</span><span>Priority: {i.priority}</span><span>Waiting {age(i.updated_at)}</span></div>
                   <div style={{ fontSize: 16, fontWeight: 600 }}>{i.title}</div>
-                  {i.summary && <div style={{ fontSize: 14, color: '#344054', lineHeight: 1.45 }}>{i.summary}</div>}
+                  {i.summary && <div style={{ fontSize: 14, color: '#344054', lineHeight: 1.45 }}>
+                    {i.summary.length > 240 ? i.summary.slice(0, 240).trimEnd() + '…' : i.summary}</div>}
                   <div className='muted'>Source: <b style={{ color: 'var(--ink)' }}>{i.source_agent}</b> → Executor: <b style={{ color: 'var(--ink)' }}>{i.assigned_executor}</b> → Reviewer: <b style={{ color: 'var(--ink)' }}>{i.reviewer_agent}</b></div>
                   <div className='row' style={{ gap: 8 }}>
                     {d.fails[i.item_id]
@@ -515,6 +536,7 @@ function Board({ email }: { email: string }) {
                         <button className='btn go' onClick={() => update(i.item_id, { status: i.external ? 'Approved' : 'Completed' })}>Approve</button>
                       </>}
                     <button className='btn' onClick={() => setSel(i.item_id)}>Open, edit or send back</button>
+                    <button className='btn' style={{ marginLeft: 'auto' }} onClick={() => removeOne(i)}>Remove</button>
                   </div>
                 </div>
               ))}
@@ -1084,6 +1106,7 @@ function Details({ item, d, color, update, close, authed, reload }: any) {
         <div className='panel-foot'>
           <button className='btn go' style={{ flex: '1 1 140px' }} onClick={() => update(item.item_id, withDraft({ status: item.external ? 'Approved' : 'Completed' }))}>Approve</button>
           <button className='btn' style={{ flex: '1 1 140px' }} disabled={!reason.trim()} onClick={sendBack}>Send back</button>
+          <button className='btn' style={{ flex: '1 1 140px' }} onClick={() => update(item.item_id, { status: 'Completed' })}>Remove</button>
         </div>
       )}
     </aside>
