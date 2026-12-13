@@ -123,6 +123,9 @@ function Board({ email }: { email: string }) {
   const [q, setQ] = useState('');
   const [fActor, setFActor] = useState('All');
 
+  // What the board looked like at the last poll. The poll runs every 30 seconds whether or not anything
+  // has moved, and handing React a fresh object each time re-rendered every card: that was the flicker.
+  const seen = useRef('');
   const load = useCallback(async () => {
     const [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings, conns, fails, standing, people, promo, sent, watches, customs, routines, spend, trials, questions] = await Promise.all([
       supabase.from('tenants').select('*').limit(1),
@@ -150,6 +153,20 @@ function Board({ email }: { email: string }) {
     ]);
     const bad = [tenants, entities, actors, statuses, transitions, items, log, rules, feeds, settings].find((r) => r.error);
     if (bad) { setErr(bad.error!.message); return; }
+    // Anything that can change what is on screen goes into the signature. Everything else is counted,
+    // so an added or removed row still shows, without stringifying a thousand items twice a minute.
+    const sig = JSON.stringify([
+      (items.data || []).map((i: any) => [i.item_id, i.status, i.tier, i.priority, i.title, i.updated_at, i.draft_output ? 1 : 0]),
+      (questions.data || []).map((q: any) => [q.id, q.answer]),
+      (log.data || [])[0]?.id ?? null,
+      (fails.data || []).map((r: any) => r.item_id).sort(),
+      settings.data?.[0] ?? null,
+      [entities, actors, statuses, transitions, rules, feeds, conns, standing, people, promo, sent, watches, customs, routines, trials]
+        .map((r: any) => (r.data || []).length),
+      spend.data ?? null,
+    ]);
+    if (sig === seen.current) return;
+    seen.current = sig;
     setD({
       tenant: tenants.data![0], entities: entities.data, actors: actors.data, statuses: statuses.data,
       transitions: transitions.data, items: items.data, log: log.data, rules: rules.data, feeds: feeds.data, settings: settings.data![0], conns: conns.data || [], standing: standing.data || [], people: people.data || [], promo: promo.data || [], sent: sent.data || [], watches: watches.data || [], customs: customs.data || [], routines: routines.data || [], spend: spend.data || null, trials: trials.data || [], questions: questions.data || [],
