@@ -266,12 +266,6 @@ function Board({ email }: { email: string }) {
   const staleMs = d.settings.stale_after_minutes * 60000;
   const stale = all.filter((i) => i.status === 'Escalated to Founder' && Date.now() - new Date(i.updated_at).getTime() > staleMs);
 
-  const kpiSub: Record<string, string> = {
-    needs_you: n(all, (i) => i.status === 'Waiting on You') + ' waiting on an answer · ' + n(all, (i) => i.status === 'Escalated to Founder' && (i.priority === 'High' || i.priority === 'Critical')) + ' high priority',
-    with_agents: n(all, (i) => i.status === 'In Progress') + ' in progress · ' + n(all, (i) => i.status === 'Queued') + ' queued · ' + n(all, (i) => i.status === 'Ingested') + ' ingested',
-    in_review: n(all, (i) => i.status === 'Pending Review') + ' pending review · ' + n(all, (i) => i.status === 'Needs Revision') + ' needs revision',
-    cleared: n(all, (i) => i.status === 'Approved') + ' approved · ' + n(all, (i) => i.status === 'Completed') + ' completed · ' + n(all, (i) => i.status === 'Filed') + ' filed',
-  };
   const capture = () => {
     const title = cap.trim();
     if (!title) return;
@@ -351,7 +345,6 @@ function Board({ email }: { email: string }) {
             <h1 style={{ fontSize: 28, letterSpacing: '-0.01em' }}>Command Board</h1>
             {d.settings.agents_paused && <span className='tag' style={{ color: '#B42318', borderColor: '#B42318' }}>All agents paused</span>}
           </div>
-          <p className='muted' style={{ fontSize: 14 }}>One queue across every entity. Agents draft, rules and a reviewer check, you approve anything that leaves the building.</p>
         </div>
         <div className='col' style={{ flex: '1 1 380px', maxWidth: 520, gap: 6 }}>
           <div className='row' style={{ justifyContent: 'flex-end', gap: 8, fontSize: 13 }}><span className='muted'>{email}</span><button className='btn' onClick={() => supabase.auth.signOut()}>Sign out</button></div>
@@ -361,13 +354,6 @@ function Board({ email }: { email: string }) {
               onChange={(e) => setCap(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') capture(); }} />
             <button className='btn dark' onClick={capture}>Add</button>
           </div>
-          <label className='lab' htmlFor='proj' style={{ marginTop: 6 }}>Or start a project: several steps, several agents, one deliverable</label>
-          <div className='row' style={{ gap: 8, flexWrap: 'nowrap' }}>
-            <input id='proj' className='fld' style={{ flex: 1, minWidth: 0 }} value={pj} placeholder='What you want done. The board works out the steps.'
-              onChange={(e) => setPj(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') startProject(); }} />
-            <button className='btn dark' onClick={startProject}>Start</button>
-          </div>
-          {pjn && <span className='muted' style={{ fontSize: 13 }}>{pjn}</span>}
         </div>
       </div>
 
@@ -380,7 +366,6 @@ function Board({ email }: { email: string }) {
             onClick={() => { if (fStatus === g) setFStatus('All'); else { setFStatus(g); setView(g === 'needs_you' ? 'needs' : 'board'); if (g !== 'needs_you') setMode('table'); } }}>
             <span style={{ fontSize: 12, fontWeight: 600, color: GROUPS[g].color }}>{GROUPS[g].label}</span>
             <b>{n(all, (i) => grpOf[i.status] === g)}</b>
-            <small>{kpiSub[g]}</small>
           </button>
         ))}
       </div>
@@ -499,7 +484,6 @@ function Board({ email }: { email: string }) {
                       <button className='btn go' disabled={!typed.trim()} onClick={() => answer(q.id, typed)}>Answer and send it back</button>
                       <button className='btn' onClick={() => setSel(i.item_id)}>Open the item</button>
                     </div>
-                    <p className='note'>Your answer is the agent&apos;s instruction and overrides anything earlier that conflicts with it. It resumes on the next run, within a few minutes.</p>
                   </div>
                 );
               })}

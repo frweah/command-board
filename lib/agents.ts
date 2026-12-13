@@ -256,7 +256,7 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
         ...(marketer ? [marketer + ' (marketing copy and posts; never for Zion Voc Rehab or Personal Care)'] : []),
         ...customs.map((c) => c.name + ' (' + clip(String(c.instructions).replace(/\s+/g, ' '), 150) + ')')];
       const j = await ask(PROJECT_PLAN, { request: { title: it.title, summary: it.summary }, entity: it.entity, actors: roster },
-        (x) => Array.isArray(x?.steps) && x.steps.length > 0 && x.steps.length <= 5
+        (x) => Array.isArray(x?.steps) && x.steps.length > 0 && x.steps.length <= 3
           && x.steps.every((v: any) => typeof v?.produces === 'string' && v.produces.trim() && Boolean(pick(v?.agent) || assignable.find((n) => String(v?.agent || '').toLowerCase().includes(n.toLowerCase())))),
         'azure', { item: it.item_id, actor: planner, purpose: 'plan' });
       if (!j) {
@@ -264,7 +264,7 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
         await step(it, planner, it.status, { status: 'Escalated to Founder', summary: clip(it.summary, 17000) + '\n\nThe board could not break this into steps it is able to run. It needs your eyes.' });
         return 'Could not be planned: sent to you.';
       }
-      plan = { deliverable: clip(j.deliverable, 400), steps: j.steps.slice(0, 5).map((v: any) => ({
+      plan = { deliverable: clip(j.deliverable, 400), steps: j.steps.slice(0, 3).map((v: any) => ({
         // The resolved name is stored, so the plan shown to the owner names the agent that will actually do it.
         agent: pick(v.agent) || assignable.find((n) => String(v.agent || '').toLowerCase().includes(n.toLowerCase())) || executors[0],
         produces: clip(v.produces, 1200), needs_previous: v.needs_previous !== false })) };
@@ -422,20 +422,26 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
           context: src.context,
           // The reviewer sees the checks a redraft can change. Checks only a person can settle are decided by code below.
           rule_results: (cr || []).filter((c: any) => c.passed || canRedraft(c)),
-        }, (x) => x?.verdict === 'pass' || x?.verdict === 'needs_revision', 'azure', { item: it.item_id, actor: it.reviewer_agent, purpose: 'review' });
+        }, (x) => x?.verdict === 'pass' || x?.verdict === 'needs_revision' || x?.verdict === 'blocked', 'azure', { item: it.item_id, actor: it.reviewer_agent, purpose: 'review' });
         if (!j) { result = stopped || 'The reviewer gave no usable verdict. It will be tried again.'; }
         else {
           const notes = clip(j.review_notes, 3000);
           const findings = Array.isArray(j.findings) ? j.findings.slice(0, 12) : [];
-          const revise = j.verdict === 'needs_revision' || fixable.length > 0;
-          if (revise) {
+          // Blocked means no redraft can help: going round again would spend calls to produce the same draft.
+          const blocked = j.verdict === 'blocked' && fixable.length === 0;
+          const revise = !blocked && (j.verdict === 'needs_revision' || fixable.length > 0);
+          if (blocked) {
+            await step(it, it.reviewer_agent, 'Pending Review', { status: 'Escalated to Founder',
+              review_notes: 'Blocked: a redraft cannot fix this.\n' + notes, plan: { review: { verdict: 'blocked', findings } } });
+            result = 'Blocked: sent to you without spending a revision round.';
+          } else if (revise) {
             const { count } = await sb.from('agent_audit_log').select('id', { count: 'exact', head: true })
               .eq('item_id', it.item_id).eq('action', 'status_change').eq('to_status', 'Needs Revision').eq('actor_kind', 'agent');
             const round = (count || 0) + 1;
             const body = [notes, ...fixable.map((c: any) => 'Rule check failed: ' + c.description + (c.detail ? ' (' + c.detail + ')' : ''))].filter(Boolean).join('\n');
-            if (round > 2) {
-              await step(it, it.reviewer_agent, 'Pending Review', { status: 'Escalated to Founder', review_notes: 'Two revision rounds were used and the reviewer still has findings:\n' + body, plan: { review: { verdict: 'needs_revision', findings } } });
-              result = 'Still not right after two rounds: sent to you.';
+            if (round > 1) {
+              await step(it, it.reviewer_agent, 'Pending Review', { status: 'Escalated to Founder', review_notes: 'One revision round was used and the reviewer still has findings:\n' + body, plan: { review: { verdict: 'needs_revision', findings } } });
+              result = 'Still not right after one round: sent to you.';
             } else {
               await step(it, it.reviewer_agent, 'Pending Review', { status: 'Needs Revision', review_notes: 'Round ' + round + ': ' + body, plan: { review: { verdict: 'needs_revision', findings } } });
               result = 'Sent back for revision, round ' + round + '.';

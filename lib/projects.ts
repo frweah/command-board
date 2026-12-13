@@ -29,8 +29,7 @@ export async function raiseStep(sb: SupabaseClient, parent: any, plan: Plan, n: 
     p_item: {
       entity: parent.entity, category: 'Project step', priority: parent.priority, tier: 1, external: false,
       title: ('Step ' + n + ' of ' + plan.steps.length + ': ' + clip(step.produces, 120)).slice(0, 200),
-      summary: 'Part of the project "' + clip(parent.title, 120) + '".\n\nWHAT THIS STEP MUST PRODUCE\n' + clip(step.produces, 2000)
-        + '\n\nTHE WHOLE REQUEST, for context\n' + clip(parent.summary, 4000) + earlier,
+      summary: clip(step.produces, 2000) + earlier,
       source_note: 'Step ' + n + ' of a project. Its output goes into the project, not to anyone outside.',
       parent_item: parent.item_id, step_no: n,
       idempotency_key: 'project:' + parent.item_id + ':step:' + n,
