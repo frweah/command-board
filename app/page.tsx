@@ -201,10 +201,18 @@ function Board({ email }: { email: string }) {
 
   // Agents work as soon as something is waiting on them, while the board is open. One pass at a time.
   const running = useRef(false);
+  // agentNote used to be a dependency of the effect below while the effect also set it, so finishing a pass
+  // re-entered the effect at once. With an item the agents could never advance - a project parent the database
+  // would not let them escalate - that was a loop with no exit. The halt flag and the cooldown are refs now, so
+  // neither re-renders the board or re-triggers the pass.
+  const halted = useRef(false);
+  const lastPass = useRef(0);
   const waiting = d && !d.settings?.agents_paused ? d.items.filter((i: any) => (['Ingested', 'Queued', 'Pending Review', 'Needs Revision'].includes(i.status) || (i.status === 'In Progress' && d.actors.some((a: any) => a.name === i.assigned_executor && a.kind === 'agent') && Date.now() - new Date(i.updated_at).getTime() > 200000)) && !(d.settings.paused_entities || []).includes(i.entity) && !(i.status === 'Queued' && d.actors.some((a: any) => a.name === i.assigned_executor && a.kind === 'person'))).length : 0;
   useEffect(() => {
-    if (!waiting || running.current || agentNote.startsWith('Agents stopped')) return;
+    if (!waiting || running.current || halted.current) return;
+    if (Date.now() - lastPass.current < 10000) return;
     running.current = true;
+    lastPass.current = Date.now();
     setAgentNote('Agents working on ' + waiting + (waiting === 1 ? ' item…' : ' items…'));
     (async () => {
       try {
@@ -213,12 +221,14 @@ function Board({ email }: { email: string }) {
         const j = await res.json();
         if (typeof j.spentToday === 'number') setSpend('$' + j.spentToday.toFixed(2) + ' of $' + Number(j.cap).toFixed(2) + ' today');
         const made = (j.steps || []).length;
-        setAgentNote(!j.ok || j.message ? 'Agents stopped: ' + (j.message || 'the run failed') : made ? '' : 'Agents stopped: no step could be taken. Open the item to see why.');
-      } catch { setAgentNote('Agents stopped: the run could not start.'); }
+        const note = !j.ok || j.message ? 'Agents stopped: ' + (j.message || 'the run failed') : made ? '' : 'Agents stopped: no step could be taken. Open the item to see why.';
+        halted.current = note.startsWith('Agents stopped');
+        setAgentNote(note);
+      } catch { halted.current = true; setAgentNote('Agents stopped: the run could not start.'); }
       running.current = false;
       await load();
     })();
-  }, [waiting, agentNote, load]);
+  }, [waiting, load]);
 
   // Today's schedule is read live from the calendars while the board is open, and again every five minutes.
   const hasCalendar = !!d && d.conns.some((c: any) => c.name === 'google' || c.name === 'microsoft');
@@ -390,7 +400,7 @@ function Board({ email }: { email: string }) {
       </div>
 
       {err && <p className='err' role='alert'>{err}</p>}
-      {agentNote && <p className='muted' role='status' style={{ fontSize: 14 }}>{agentNote}{agentNote.startsWith('Agents stopped') && <> <button className='btn' style={{ fontSize: 13, padding: '0 10px' }} onClick={() => setAgentNote('')}>Try again</button></>}</p>}
+      {agentNote && <p className='muted' role='status' style={{ fontSize: 14 }}>{agentNote}{agentNote.startsWith('Agents stopped') && <> <button className='btn' style={{ fontSize: 13, padding: '0 10px' }} onClick={() => { halted.current = false; lastPass.current = 0; setAgentNote(''); }}>Try again</button></>}</p>}
 
       <div className='row'>
         {Object.keys(GROUPS).map((g) => (
@@ -531,7 +541,7 @@ function Board({ email }: { email: string }) {
                       setErr('');
                       for (const i of chosen) { const { error } = await supabase.from('work_items').update({ status: i.external ? 'Approved' : 'Completed' }).eq('item_id', i.item_id).eq('status', 'Escalated to Founder'); if (error) { setErr(error.message); break; } }
                       setPicked([]); await load();
-                    }}>Approve selected ({chosen.length})</button>
+                    }}>Approve wording / mark done ({chosen.length})</button>
                     <button className='btn' disabled={!chosen.length} onClick={() => removeMany(chosen)}>Remove selected ({chosen.length})</button>
                     <button className='btn' style={{ marginLeft: 'auto' }}
                       onClick={() => { if (confirm('Take all ' + needs.length + ' items off the list? Nothing is sent and nothing is deleted - they move to Completed and stay searchable under Status.')) removeMany(needs); }}>
@@ -550,7 +560,7 @@ function Board({ email }: { email: string }) {
                       ? <span style={{ fontSize: 14, fontWeight: 600, color: '#B42318', alignSelf: 'center' }}>{d.fails[i.item_id]} rule {d.fails[i.item_id] === 1 ? 'check needs' : 'checks need'} you. Open it to decide.</span>
                       : <>
                         <label className='row' style={{ gap: 6, alignItems: 'center', fontSize: 14 }}><input type='checkbox' checked={picked.includes(i.item_id)} onChange={(e) => setPicked(e.target.checked ? [...picked, i.item_id] : picked.filter((x) => x !== i.item_id))} />Select</label>
-                        <button className='btn go' onClick={() => update(i.item_id, { status: i.external ? 'Approved' : 'Completed' })}>Approve</button>
+                        <button className='btn go' onClick={() => update(i.item_id, { status: i.external ? 'Approved' : 'Completed' })}>{i.external ? 'Approve the wording' : 'Mark done'}</button>
                       </>}
                     <button className='btn' onClick={() => setSel(i.item_id)}>Open, edit or send back</button>
                     <button className='btn' style={{ marginLeft: 'auto' }} onClick={() => removeOne(i)}>Remove</button>
@@ -1121,7 +1131,7 @@ function Details({ item, d, color, update, close, authed, reload }: any) {
       </div>
       {needsYou && (
         <div className='panel-foot'>
-          <button className='btn go' style={{ flex: '1 1 140px' }} onClick={() => update(item.item_id, withDraft({ status: item.external ? 'Approved' : 'Completed' }))}>Approve</button>
+          <button className='btn go' style={{ flex: '1 1 140px' }} onClick={() => update(item.item_id, withDraft({ status: item.external ? 'Approved' : 'Completed' }))}>{item.external ? 'Approve the wording' : 'Mark done'}</button>
           <button className='btn' style={{ flex: '1 1 140px' }} disabled={!reason.trim()} onClick={sendBack}>Send back</button>
           <button className='btn' style={{ flex: '1 1 140px' }} onClick={() => update(item.item_id, { status: 'Completed' })}>Remove</button>
         </div>
