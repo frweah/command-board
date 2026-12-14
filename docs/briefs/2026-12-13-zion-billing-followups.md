@@ -85,10 +85,20 @@ the template takes over once he has seen a few go out correctly.
 1. Read the live billing rows once and record their shape here — whether an authorization
    number is present, and under which field. Done, 13 December 2026: see Settled above.
 2. Add `command_board.waiting_on_usor()` to the Zion CRM and grant execute to
-   `command_board_agent`. Not done. Needs the owner's yes: it changes his production CRM.
+   `command_board_agent`. Done, 13 December 2026, migration
+   `command_board_reads_waiting_on_usor`. Returns authorization number, invoice number,
+   submitted date, days waiting, owed, sent_to, counselor email and name. No client name and
+   no client id.
 3. Raise one item per unpaid authorization, idempotent on authorization and day, handed to
-   the Zion specialist agent under category Payment follow-up. Not done.
-4. Hold the first week on the owner's desk, then let the standing template carry it. Not done.
+   the Zion specialist agent under category Payment follow-up. Done, commit 9406d1c. The
+   routine is "USOR payment chases", weekly, feed `usor_waiting`, threshold
+   `CHASE_AFTER_DAYS` = 30. Two board constraints were widened to allow it: the feed must be
+   a known value, and a feed may only attach to the business whose records it reads.
+4. Hold the first week on the owner's desk, then let the standing template carry it. Done by
+   construction, and the worry behind it was wrong. Items are raised at tier 3, which the
+   reviewer branch always sends to the owner whatever templates are live. More to the point,
+   a standing approval only moves an item to Approved - it does not send. `/api/send` takes
+   `member(req)` with no scheduler allowance, so no scheduled run can send mail at all.
 5. Record every send through `record_followup` so the CRM shows the chase. Not done.
 
 No client data and no colleague is named in this file. A desk is named by the rule that finds
