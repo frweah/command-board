@@ -48,7 +48,12 @@ export default function Page() {
     const { data } = supabase.auth.onAuthStateChange((_e, s) => setSession(s));
     return () => data.subscription.unsubscribe();
   }, []);
-  if (session === undefined) return <div className='wrap muted'>Loading…</div>;
+  if (session === undefined) return (
+    <div className='login col' aria-busy='true'>
+      <span className='lab' role='status'>Loading…</span>
+      <span className='skel' style={{ width: '60%', height: 20 }} /><span className='skel' style={{ width: '100%' }} /><span className='skel' style={{ width: '80%' }} />
+    </div>
+  );
   if (!session) return <Login />;
   return <Board email={session.user.email} />;
 }
@@ -261,10 +266,29 @@ function Board({ email }: { email: string }) {
     return () => { off = true; clearInterval(t); };
   }, [hasCalendar, load]);
 
-  const act = async (p: PromiseLike<{ error: any }>) => {
+  const [toasts, setToasts] = useState<{ id: number; text: string; bad?: boolean }[]>([]);
+  const toastSeq = useRef(0);
+  const toast = useCallback((text: string, bad?: boolean) => {
+    const id = ++toastSeq.current;
+    setToasts((t) => [...t.slice(-3), { id, text, bad }]);
+    // A failure stays twice as long: it is the one you have to read.
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), bad ? 9000 : 4500);
+  }, []);
+  // A question with its own buttons, in the page. The browser's confirm can only say OK.
+  const [ask, setAsk] = useState<null | { title: string; body: string; label: string; danger?: boolean; run: () => void }>(null);
+  useEffect(() => {
+    if (!ask) return;
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setAsk(null); };
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [ask]);
+
+  // Every write goes through act, so this is the one place that can say whether it landed.
+  const act = async (p: PromiseLike<{ error: any }>, msg?: string) => {
     setErr('');
     const { error } = await p;
-    if (error) setErr(error.message);
+    if (error) { setErr(error.message); toast(error.message, true); }
+    else toast(msg || 'Saved');
     await load();
   };
 
@@ -289,7 +313,30 @@ function Board({ email }: { email: string }) {
   }, [d, fEntity, fStatus, fPriority]);
 
   if (err && !d) return <div className='wrap'><p className='err'>{err}</p><button className='btn' onClick={() => supabase.auth.signOut()}>Sign out</button></div>;
-  if (!d) return <div className='wrap muted'>Loading…</div>;
+  if (!d) return (
+    <div className='app'>
+      <aside className='side'>
+        <div className='side-top'><span className='mark' aria-hidden='true'><LayoutGrid size={17} strokeWidth={2.2} /></span><span className='side-name'>Command</span></div>
+        <nav className='side-nav' aria-hidden='true'>
+          {[0, 1, 2, 3, 4].map((k) => <span key={k} className='slink'><span className='skel on-dark' style={{ width: '100%', height: 14 }} /></span>)}
+        </nav>
+      </aside>
+      <div className='content'>
+        <div className='topbar'><span className='skel' style={{ flex: 1, height: 38, borderRadius: 8 }} /></div>
+        <div className='cmain' aria-busy='true'>
+          <span className='lab' role='status'>Loading the board…</span>
+          {[0, 1, 2].map((k) => (
+            <div key={k} className='wcard' style={{ ['--pri' as any]: 'var(--soft)' }} aria-hidden='true'>
+              <span className='skel' style={{ width: 110, height: 16 }} />
+              <span className='skel' style={{ width: '55%', height: 19 }} />
+              <span className='skel' style={{ width: '88%' }} />
+              <span className='skel' style={{ width: '36%' }} />
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
   if (!d.tenant || !derived) {
     return (
       <div className='login box'>
@@ -310,7 +357,7 @@ function Board({ email }: { email: string }) {
     const title = cap.trim();
     if (!title) return;
     setCap('');
-    act(supabase.from('work_items').insert({ tenant_id: d.tenant.id, entity: 'Executive', category: 'Captured', title, source_agent: 'You', source_note: 'Typed into the capture box.' }));
+    act(supabase.from('work_items').insert({ tenant_id: d.tenant.id, entity: 'Executive', category: 'Captured', title, source_agent: 'You', source_note: 'Typed into the capture box.' }), 'Added to the board');
   };
   const startProject = async () => {
     const title = pj.trim();
@@ -350,7 +397,7 @@ function Board({ email }: { email: string }) {
       if (j.ok && j.url) window.location.href = j.url; else setMsNote(j.message || 'The connection could not start.');
     } catch { setMsNote('The connection could not start.'); }
   };
-  const update = (id: string, patch: any) => act(supabase.from('work_items').update(patch).eq('item_id', id));
+  const update = (id: string, patch: any, msg?: string) => act(supabase.from('work_items').update(patch).eq('item_id', id), msg);
 
   // Take an item off the list without sending anything. A question parked on you has to come back
   // through Escalated to Founder first, because that is the only move the database allows from there.
@@ -364,8 +411,14 @@ function Board({ email }: { email: string }) {
     if (error) { setErr(error.message); return false; }
     return true;
   };
-  const removeOne = async (i: Item) => { setErr(''); await takeOff(i); await load(); };
-  const removeMany = async (list: Item[]) => { setErr(''); for (const i of list) { if (!(await takeOff(i))) break; } setPicked([]); await load(); };
+  const removeOne = async (i: Item) => { setErr(''); if (await takeOff(i)) toast('Taken off the list'); await load(); };
+  const removeMany = async (list: Item[]) => {
+    setErr('');
+    let done = 0;
+    for (const i of list) { if (!(await takeOff(i))) break; done++; }
+    if (done) toast(done === 1 ? 'Taken off the list' : done + ' taken off the list');
+    setPicked([]); await load();
+  };
 
   // Answering a question hands the item straight back to the agent that asked, which picks it up on its next run.
   const answer = async (qid: string, text: string) => {
@@ -375,7 +428,8 @@ function Board({ email }: { email: string }) {
     const { data, error } = await supabase.rpc('question_answer', { p_question: qid, p_answer: t });
     if (error) { setErr(error.message); return; }
     if (data && data.ok === false) { setErr(data.why || 'That answer was not accepted.'); return; }
-    setAns((p) => ({ ...p, [qid]: '' }));
+    setAns((pv) => ({ ...pv, [qid]: '' }));
+    toast('Answer sent back');
     await load();
   };
 
@@ -599,7 +653,7 @@ function Board({ email }: { email: string }) {
                         ? <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--danger)', alignSelf: 'center' }}>{fails} rule {fails === 1 ? 'check needs' : 'checks need'} you. Open it to decide.</span>
                         : <>
                           <label className='row' style={{ gap: 6, alignItems: 'center', fontSize: 13, color: 'var(--mute)' }}><input type='checkbox' checked={picked.includes(i.item_id)} onChange={(e) => setPicked(e.target.checked ? [...picked, i.item_id] : picked.filter((x) => x !== i.item_id))} />Select</label>
-                          <button className='btn go' onClick={() => update(i.item_id, { status: i.external ? 'Approved' : 'Completed' })}>{i.external ? 'Approve the wording' : 'Mark done'}</button>
+                          <button className='btn go' onClick={() => update(i.item_id, { status: i.external ? 'Approved' : 'Completed' }, i.external ? 'Wording approved' : 'Marked done')}>{i.external ? 'Approve the wording' : 'Mark done'}</button>
                         </>}
                       <button className='btn' onClick={() => setSel(i.item_id)}>Open, edit or send back</button>
                       <button className='btn' onClick={() => removeOne(i)}>Remove</button>
@@ -619,13 +673,19 @@ function Board({ email }: { email: string }) {
                       <button className='btn' onClick={() => setPicked(chosen.length === clean.length ? [] : clean.map((i: Item) => i.item_id))}>{chosen.length === clean.length ? 'Clear selection' : 'Select all with no open checks'}</button>
                       <button className='btn go' disabled={!chosen.length} onClick={async () => {
                         setErr('');
-                        for (const i of chosen) { const { error } = await supabase.from('work_items').update({ status: i.external ? 'Approved' : 'Completed' }).eq('item_id', i.item_id).eq('status', 'Escalated to Founder'); if (error) { setErr(error.message); break; } }
+                        let done = 0;
+                        for (const i of chosen) { const { error } = await supabase.from('work_items').update({ status: i.external ? 'Approved' : 'Completed' }).eq('item_id', i.item_id).eq('status', 'Escalated to Founder'); if (error) { setErr(error.message); toast(error.message, true); break; } done++; }
+                        if (done) toast(done === 1 ? 'One cleared' : done + ' cleared');
                         setPicked([]); await load();
                       }}>Approve wording / mark done ({chosen.length})</button>
                       <button className='btn' disabled={!chosen.length} onClick={() => removeMany(chosen)}>Remove selected ({chosen.length})</button>
                     </>}
                     <button className='btn' style={{ marginLeft: 'auto', color: 'var(--danger)', borderColor: 'var(--danger)' }}
-                      onClick={() => { if (confirm('All ' + everything.length + ' items come off the list. Nothing is sent and nothing is deleted - they move to Completed and stay searchable under Status.')) removeMany(everything); }}>
+                      onClick={() => setAsk({
+                        title: 'Take all ' + everything.length + ' off the list?',
+                        body: 'Nothing is sent and nothing is deleted. They move to Completed and stay searchable under Status.',
+                        label: 'Take them off', danger: true, run: () => removeMany(everything),
+                      })}>
                       Remove all {everything.length}</button>
                   </div>);
               })()}
@@ -700,7 +760,7 @@ function Board({ email }: { email: string }) {
                 <h2 style={{ fontSize: 15 }}>Kill switch</h2>
                 <p className='muted' style={{ fontSize: 14 }}>Pauses every agent at once. The database refuses agent writes while it is on.</p>
                 <div><button disabled={!isOwner} title={isOwner ? undefined : 'Only the owner can use the kill switch'} className={'btn ' + (d.settings.agents_paused ? 'go' : 'warn')}
-                  onClick={() => act(supabase.from('tenant_settings').update({ agents_paused: !d.settings.agents_paused, updated_at: new Date().toISOString() }).eq('tenant_id', d.tenant.id))}>
+                  onClick={() => act(supabase.from('tenant_settings').update({ agents_paused: !d.settings.agents_paused, updated_at: new Date().toISOString() }).eq('tenant_id', d.tenant.id), d.settings.agents_paused ? 'Agents resumed' : 'All agents paused')}>
                   {d.settings.agents_paused ? 'Resume all agents' : 'Pause all agents'}</button></div>
               </div>
               <div className='box card'><h2 style={{ fontSize: 15 }}>Feeds</h2>
@@ -717,7 +777,7 @@ function Board({ email }: { email: string }) {
                   <div key={x.id} className='box col' style={{ padding: 12, gap: 6 }}>
                     <div className='row' style={{ justifyContent: 'space-between', alignItems: 'center' }}>
                       <b style={{ fontSize: 14 }}>{x.entity} · {x.category} · to {x.recipient_class}{x.approved_at ? '' : ' · on trial'}</b>
-                      {isOwner && <button className='btn warn' style={{ fontSize: 13 }} onClick={() => act(supabase.from('standing_approvals').update({ revoked_at: new Date().toISOString() }).eq('id', x.id))}>Revoke</button>}
+                      {isOwner && <button className='btn warn' style={{ fontSize: 13 }} onClick={() => act(supabase.from('standing_approvals').update({ revoked_at: new Date().toISOString() }).eq('id', x.id), 'Template revoked')}>Revoke</button>}
                     </div>
                     <span style={{ fontSize: 13, whiteSpace: 'pre-wrap', color: '#344054' }}>{x.template}</span>
                     {x.approved_at
@@ -730,7 +790,12 @@ function Board({ email }: { email: string }) {
                           return <div className='col' style={{ gap: 6 }}>
                             <span className='muted' style={{ fontSize: 12 }}>{t?.approvals ? streak + ' approved unchanged in a row (' + need + ' needed) · ' + t.approvals + ' used in total · ' + t.edits + ' edited by you · best run ' + t.best_streak : 'No drafts have used this template yet.'}</span>
                             {ready && <span style={{ fontSize: 13, color: '#067647' }}><b>This looks ready.</b> Turning it on lets a matching draft send without you.</span>}
-                            {isOwner && <div><button className='btn go' style={{ fontSize: 13 }} onClick={() => { if (confirm('Matching drafts will send without you from now on.' + (ready ? '' : streak ? ' ' + streak + ' of ' + need + ' clean approvals so far.' : ' No draft has used this template yet.'))) act(supabase.from('standing_approvals').update({ approved_at: new Date().toISOString(), approved_by: email }).eq('id', x.id)); }}>Let this send on its own</button></div>}
+                            {isOwner && <div><button className='btn go' style={{ fontSize: 13 }} onClick={() => setAsk({
+                              title: 'Let this template send on its own?',
+                              body: 'Matching drafts will send without you from now on.' + (ready ? '' : streak ? ' ' + streak + ' of ' + need + ' clean approvals so far.' : ' No draft has used this template yet.'),
+                              label: 'Turn it on',
+                              run: () => act(supabase.from('standing_approvals').update({ approved_at: new Date().toISOString(), approved_by: email }).eq('id', x.id), 'Template turned on'),
+                            })}>Let this send on its own</button></div>}
                           </div>;
                         })()}
                   </div>
@@ -972,6 +1037,32 @@ function Board({ email }: { email: string }) {
       </div>
         </div>
       </div>
+
+      {ask && (
+        <div className='scrim' role='dialog' aria-modal='true' aria-labelledby='askTitle'
+          onMouseDown={(e) => { if (e.target === e.currentTarget) setAsk(null); }}>
+          <div className='modal'>
+            <h2 id='askTitle'>{ask.title}</h2>
+            <p>{ask.body}</p>
+            <div className='row'>
+              <button className='btn' onClick={() => setAsk(null)}>Leave it</button>
+              <button className={'btn ' + (ask.danger ? 'warn' : 'go')} autoFocus
+                onClick={() => { const go = ask.run; setAsk(null); go(); }}>{ask.label}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {toasts.length > 0 && (
+        <div className='toasts' role='status' aria-live='polite'>
+          {toasts.map((t) => (
+            <div key={t.id} className={'toast' + (t.bad ? ' bad' : '')}>
+              <span>{t.text}</span>
+              <button className='x' aria-label='Dismiss' onClick={() => setToasts((v) => v.filter((x) => x.id !== t.id))}>×</button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

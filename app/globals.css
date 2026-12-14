@@ -123,3 +123,22 @@ table.t { width:100%; min-width:760px; border-collapse:separate; border-spacing:
   .topbar { padding:10px 14px; }
   .actionbar { margin:4px -14px -14px; padding:12px 14px; }
 }
+
+/* ---- Saying what happened: a toast when an action lands, a skeleton while the board loads,
+       and a real dialog whose buttons name the action instead of saying OK. ---- */
+.toasts { position:fixed; right:20px; bottom:20px; z-index:70; display:flex; flex-direction:column; gap:8px; width:min(380px, calc(100vw - 40px)); }
+.toast { display:flex; gap:10px; align-items:flex-start; padding:12px 14px; border-radius:10px; font-size:14px; font-weight:500; line-height:1.45; background:#fff; color:var(--ink); border:1px solid var(--line); border-left:4px solid var(--go); box-shadow:0 8px 24px rgba(10,22,40,.14); animation:tin .18s ease-out; }
+.toast.bad { border-left-color:var(--danger); }
+.toast .x { margin-left:auto; flex:none; border:0; background:none; color:var(--mute); font-size:16px; line-height:1; padding:0 2px; font-family:inherit; }
+@keyframes tin { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:none; } }
+.scrim { position:fixed; inset:0; background:rgba(10,22,40,.45); z-index:60; display:flex; align-items:center; justify-content:center; padding:20px; }
+.modal { background:#fff; border-radius:14px; width:100%; max-width:460px; padding:22px; display:flex; flex-direction:column; gap:10px; box-shadow:0 24px 60px rgba(10,22,40,.3); }
+.modal h2 { font-size:19px; }
+.modal p { font-size:14px; line-height:1.55; color:#475467; }
+.modal .row { justify-content:flex-end; margin-top:6px; }
+.skel { display:block; height:12px; border-radius:6px; background:var(--soft); position:relative; overflow:hidden; }
+.skel.on-dark { background:rgba(255,255,255,.08); }
+.skel::after { content:''; position:absolute; inset:0; background:linear-gradient(90deg, transparent, rgba(255,255,255,.7), transparent); animation:sweep 1.4s infinite; }
+.skel.on-dark::after { background:linear-gradient(90deg, transparent, rgba(255,255,255,.14), transparent); }
+@keyframes sweep { from { transform:translateX(-100%); } to { transform:translateX(100%); } }
+@media (prefers-reduced-motion: reduce) { .skel::after { animation:none; } .toast { animation:none; } }
