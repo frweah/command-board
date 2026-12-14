@@ -7,7 +7,8 @@
     "build": "next build",
     "start": "next start",
     "check:rules": "tsx scripts/check-rule-severity.ts",
-    "prebuild": "npm run check:rules"
+    "prebuild": "npm run check:rules && npm run check:feeds",
+    "check:feeds": "node scripts/check-feeds.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.0",

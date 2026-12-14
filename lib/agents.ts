@@ -152,6 +152,7 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
       const { data: rt } = await sb.from('routines').select('feed,entity').eq('id', rid).limit(1);
       if (rt?.[0]?.feed === 'zion_next_steps' && it.entity === 'Zion Voc Rehab') {
         const got = await crmNextSteps();
+        await sb.rpc('feed_synced', { p_name: 'Zion CRM', p_ok: Boolean(got.rows) });
         if (!got.rows) return { context: 'The Zion CRM could not be read just now (' + (got.why || 'no answer') + '). Say so plainly and list nothing: do not guess what is due.', text: '' };
         return { context: zionWorkContext(got.rows), text: '' };
       }

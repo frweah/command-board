@@ -19,14 +19,18 @@ export async function POST(req: Request) {
   const since = new Date(Date.now() - 2 * 86400000);
   const tokens: Record<string, string | null> = {};
   let added = 0; const notes: string[] = [];
+  // Whether the mailboxes could be read at all, so the Settings panel stops guessing.
+  let tried = false, readAny = false;
   for (const b of BOXES.filter((x) => on.includes(x.group))) {
     const c = (conns || []).find((x: any) => x.name === b.connection);
     if (!c) continue;
+    tried = true;
     const address = b.box === 'me' ? c.account : b.box;
     if (!(b.connection in tokens)) tokens[b.connection] = await graphToken(m.sb, s.tenant_id, b.connection);
     const token = tokens[b.connection];
     const mail = token ? await listNew(token, b.box, since) : null;
     if (!mail) { notes.push(address + ' could not be read'); continue; }
+    readAny = true;
     for (const x of mail) {
       if (added >= 10) break;
       const when = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Denver', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(x.received));
@@ -43,6 +47,7 @@ export async function POST(req: Request) {
       if (data) added++;
     }
   }
+  if (tried) await m.sb.rpc('feed_synced', { p_name: 'Outlook mail', p_ok: readAny });
   return Response.json({ ok: true, added, message: (added ? added + ' new email' + (added === 1 ? '' : 's') + ' added to the board.' : 'No new mail to add.') + (notes.length ? ' ' + notes.join('; ') + '.' : '') });
 }
 
