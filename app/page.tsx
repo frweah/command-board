@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
+import { SENDERS, addresses } from '@/lib/senders';
 import { Inbox, Activity, AlertCircle, CheckCircle2, LayoutGrid, Clock, PenLine, Settings as Gear, Plus, User, Folder, SlidersHorizontal } from 'lucide-react';
 
 type Item = any;
@@ -876,7 +877,7 @@ function Board({ email }: { email: string }) {
                     {d.settings.sending_enabled ? 'Turn sending off' : 'Turn sending on'}</button>
                   <span className='tag'>{d.settings.sending_enabled ? 'On' : 'Off'}</span>
                 </div>
-                {Array.from(new Set(Object.keys(SEND_FROM).flatMap((e) => sendAddresses(e, d.conns)))).map((a) => { const done = (d.settings.sending_tested || []).includes(a); const who = Object.keys(SEND_FROM).filter((e) => sendAddresses(e, d.conns).includes(a)).join(', '); return (
+                {Array.from(new Set(Object.keys(SENDERS).flatMap((e) => sendAddresses(e, d.conns)))).map((a) => { const done = (d.settings.sending_tested || []).includes(a); const who = Object.keys(SENDERS).filter((e) => sendAddresses(e, d.conns).includes(a)).join(', '); return (
                   <div key={a} className='row' style={{ gap: 10, alignItems: 'center', justifyContent: 'space-between' }}>
                     <span style={{ fontSize: 14 }}><b>{a}</b> ({who}): {done ? 'test passed, ready to send' : 'needs one test before it can send'}</span>
                     {isOwner && <button className='btn' disabled={!d.settings.sending_enabled || sn === 'busy'} onClick={async () => { setSn('busy'); try { const j = await authed('/api/send', { test: a }); setSn(j.message || ''); load(); } catch { setSn('The test could not run.'); } }}>Send a test to me</button>}
@@ -1083,16 +1084,14 @@ function AgentEditor({ a, entities, isOwner, save, remove }: any) {
   );
 }
 
-const SEND_FROM: Record<string, { connection: string; from: string[] }> = {
-  'Zion Voc Rehab': { connection: 'microsoft-zion', from: ['me', 'office@zionvocrehab.com', 'billing@zionvocrehab.com'] },
-  'Personal Care': { connection: 'microsoft', from: ['info@zionpersonalcareagency.com'] },
-  Insurance: { connection: 'microsoft', from: ['contact@axfpro.com'] }, Mortgage: { connection: 'microsoft', from: ['contact@axfpro.com'] }, Tax: { connection: 'microsoft', from: ['contact@axfpro.com'] },
-  Executive: { connection: 'microsoft', from: ['me'] },
+const sendAddresses = (entity: string, conns: any[]): string[] => {
+  const s = SENDERS[entity];
+  const acc = s ? conns.find((c: any) => c.name === s.connection)?.account : '';
+  return s && acc ? addresses(entity, acc) : [];
 };
-const sendAddresses = (entity: string, conns: any[]): string[] => { const s = SEND_FROM[entity]; const acc = s ? conns.find((c: any) => c.name === s.connection)?.account : ''; return s && acc ? s.from.map((f) => (f === 'me' ? acc : f)) : []; };
 
 function Details({ item, d, color, update, close, authed, reload }: any) {
-  const sf = SEND_FROM[item.entity];
+  const sf = SENDERS[item.entity];
   const sFrom = sendAddresses(item.entity, d.conns);
   const sAccount: string = sFrom[0] || '';
   const subj0 = (String(item.draft_output || '').match(/^\s*subject:\s*(.+)/i) || [])[1] || '';

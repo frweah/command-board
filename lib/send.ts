@@ -1,17 +1,10 @@
 // Sending. The only file that sends mail. Which mailbox may speak for which entity is fixed here in code:
 // Zion mail goes only through the Zion connection, and nothing else may use it.
 import { MS_ACCOUNTS } from './graph';
+import { SENDERS, addresses } from './senders';
 
-// first = the address used unless another is chosen; 'me' stands for the connected account itself.
-export const SENDERS: Record<string, { connection: string; from: string[] }> = {
-  'Zion Voc Rehab': { connection: 'microsoft-zion', from: ['me', 'office@zionvocrehab.com', 'billing@zionvocrehab.com'] },
-  'Personal Care': { connection: 'microsoft', from: ['info@zionpersonalcareagency.com'] },
-  Insurance: { connection: 'microsoft', from: ['contact@axfpro.com'] },
-  Mortgage: { connection: 'microsoft', from: ['contact@axfpro.com'] },
-  Tax: { connection: 'microsoft', from: ['contact@axfpro.com'] },
-  Executive: { connection: 'microsoft', from: ['me'] },
-};
-export const addresses = (entity: string, account: string) => (SENDERS[entity]?.from || []).map((f) => (f === 'me' ? account : f));
+export { SENDERS, addresses };
+
 // Every address the board may send from, with the connection that carries it.
 export function allSenders(conns: { name: string; account: string }[]) {
   const out: { address: string; connection: string; account: string; entities: string[] }[] = [];
