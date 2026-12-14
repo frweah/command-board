@@ -21,6 +21,38 @@ The board therefore has the parts to find an unpaid authorization, draft the cha
 send it if it was in fact paid, send it, and record that it was sent. No routine raises the
 work, so none of it runs.
 
+## Settled, 13 December 2026
+
+The owner showed the CRM's Billing overview. The open question below is answered and the
+answer changes the build.
+
+- **Authorization numbers are present and in the right shape.** The Waiting on USOR list
+  shows them per row, e.g. `V1037893`, sent 2026-10-16. `lib/warrants.ts` matches
+  `/\bV\d{6,7}\b/gi`, which reads that number correctly, so the warrants rule works on this
+  data unchanged.
+- **The chase list already exists as a concept and nowhere the board can read it.** "Waiting
+  on USOR" is assembled in the CRM's own billing page from invoice rows joined to
+  authorizations. It is page code, not a view and not a function, so `zion_next_steps()` does
+  not carry it and no grant can reach it.
+- **The recipient is reachable.** The CRM has a `counselors` table with `counselor_email`,
+  so a follow-up can be addressed without the board guessing.
+
+So the missing piece is exactly one thing: a fourth function in the `command_board` schema
+returning the Waiting-on-USOR rows — authorization number, invoice number, sent date, days
+waiting, amount owed, counselor email — with execute granted to `command_board_agent` and no
+table grants. It is a change in the Zion CRM database, applied there by hand, before any
+board code that calls it goes live.
+
+## A caution about the size of the prize
+
+On the day of the screenshot the Waiting on USOR list held one invoice. Invoiced this month
+was $0.00, to bill $0.00, nothing delivered was waiting for an invoice, and 34 live
+authorizations had had no service that month.
+
+An automated chaser earns its keep against a queue. Against one invoice it is worth building
+for what it prevents later, not for what it collects now. The larger number on that screen is
+the 34, and whatever explains it is an operations question, not a board feature.
+
 ## The open question that decides the build
 
 A follow-up has to name its authorization numbers, because the warrants rule reads the
@@ -51,8 +83,9 @@ the template takes over once he has seen a few go out correctly.
 ## Steps
 
 1. Read the live billing rows once and record their shape here — whether an authorization
-   number is present, and under which field. Not done.
-2. If the numbers are absent, add the CRM function and grant to fetch them. Not done.
+   number is present, and under which field. Done, 13 December 2026: see Settled above.
+2. Add `command_board.waiting_on_usor()` to the Zion CRM and grant execute to
+   `command_board_agent`. Not done. Needs the owner's yes: it changes his production CRM.
 3. Raise one item per unpaid authorization, idempotent on authorization and day, handed to
    the Zion specialist agent under category Payment follow-up. Not done.
 4. Hold the first week on the owner's desk, then let the standing template carry it. Not done.
