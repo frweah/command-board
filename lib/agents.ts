@@ -450,10 +450,20 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
           } else {
             const plan = { review: { verdict: 'pass', findings } };
             const hasStanding = Boolean(standingFor((standing || []) as Standing[], it));
+            // The board may close an item itself only inside all of these. They are properties of the item,
+            // not a list of categories, because a list of categories is the thing that goes stale. The
+            // reviewer judges within the envelope and can never widen it.
+            const mentionsMoney = /\$\s?\d|\b\d+\.\d{2}\b|\bUSD\b/.test(String(it.draft_output || '') + ' ' + String(it.summary || ''));
+            const ownerTyped = String(it.source_agent || '') === 'You';
+            const mayClose = j.needs_owner === false && !it.external && !ownerTyped && !mentionsMoney;
             if (needPerson.length) {
               await step(it, it.reviewer_agent, 'Pending Review', { status: 'Escalated to Founder', plan,
                 review_notes: 'Reviewer passed the draft. You need to settle:\n' + needPerson.map((c: any) => '- ' + c.description + (c.detail ? ' (' + c.detail + ')' : '')).join('\n') + (notes ? '\nReviewer: ' + notes : '') });
               result = 'Passed review; rule checks need you.';
+            } else if (mayClose) {
+              await step(it, it.reviewer_agent, 'Pending Review', { status: 'Completed',
+                review_notes: 'Closed by the board: ' + (j.needs_owner_why || 'nothing here needs the owner.') + ' ' + notes, plan });
+              result = 'Closed by the board; it will be named in your brief.';
             } else if (it.tier === 3 || (it.tier === 2 && !hasStanding)) {
               await step(it, it.reviewer_agent, 'Pending Review', { status: 'Escalated to Founder', review_notes: 'Reviewer passed the draft. ' + notes, plan });
               result = 'Passed review; waiting on your approval.';

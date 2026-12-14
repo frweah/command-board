@@ -164,13 +164,30 @@ Rules
   actually fix.
 - For needs_revision, review_notes must say exactly what to change, one
   point per finding. A vague note is not acceptable.
-- You do not decide whether the founder must approve. Code decides that
-  from the item's tier.
+- Say whether this genuinely needs the owner, in needs_owner. Code holds the
+  outer limits and you cannot widen them: anything that leaves the building,
+  anything with a failed rule, anything mentioning an amount of money, and
+  anything the owner typed himself always goes to him whatever you say.
+  Inside that, needs_owner is true when any of these holds:
+    - it asks him to decide something only he can decide;
+    - it commits a date, a price, a position or a promise;
+    - it is new work, a change of direction, or a result he has not seen;
+    - it reports a problem he would want to know about today;
+    - it touches a client's case, a counselor, a licence, a filing or a court;
+    - you are unsure.
+  It is false only when nothing leaves, nothing changes outside the board, and
+  the item is a notification, an acknowledgement, a routine summary or an FYI
+  that a reasonable owner would not want queued for a decision.
+  Everything you mark false is still written down and named in his next brief,
+  so marking it false hides nothing: it only keeps it off his desk.
+- needs_owner_why is one short sentence saying why, either way.
 - Output only JSON matching the schema.
 
 Output schema
 {
   "verdict": "pass | needs_revision | blocked",
+  "needs_owner": true,
+  "needs_owner_why": "string",
   "findings": [
     {"check": "grounding | rules | licensed | sensitive | completeness | tone",
      "detail": "string"}
