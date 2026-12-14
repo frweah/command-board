@@ -1,0 +1,62 @@
+# Zion billing follow-ups
+
+Written 13 December 2026. Not built. The forward plan lives here, not in a conversation.
+
+## Why
+
+Zion is the only business on the board with a real source of truth wired up, and the only
+one the board can both read and write. Everything needed to chase an unpaid USOR
+authorization already exists and nothing assembles it:
+
+- `command_board.zion_next_steps()` — the owner's what's-next list, read every day by the
+  Zion work list routine. Its billing rows carry an `action_href` under `/billing/`.
+- `command_board.payment_status(text[])` — whether the CRM marks an authorization paid.
+- `command_board.record_followup(authorization, to, sent_at, key)` — writes one contact-log
+  line back to the client. Idempotent on `key`.
+- `Warrant Index.xlsx` in OneDrive `Office/Zion Healing/_Warrants`, read through Graph.
+- The warrants rule, which blocks a payment follow-up when either source shows a payment.
+- A live standing template, Payment follow-up to a USOR counselor.
+
+The board therefore has the parts to find an unpaid authorization, draft the chase, refuse to
+send it if it was in fact paid, send it, and record that it was sent. No routine raises the
+work, so none of it runs.
+
+## The open question that decides the build
+
+A follow-up has to name its authorization numbers, because the warrants rule reads the
+numbers out of the draft and asks both sources about each one. It is not established that
+the numbers appear in the feed rows at all: `action_href` carries a client or authorization
+id, and `what` carries staff-written text. If the numbers are not in the feed, the routine
+needs a fourth CRM function to fetch them for a client, which is a change in the CRM
+database and the agent role's grants.
+
+This cannot be settled from the repository. `next_steps` is assembled across several
+migrations and the database is the authority on its own state, not the migration. It needs
+one read of the live feed.
+
+## The risk that decides the first run
+
+All five standing templates were turned on on 13 December, Payment follow-up among them, and
+none has ever carried a draft end to end. A billing routine shipped against a live template
+means the first thing a brand-new routine ever produces could reach a USOR counselor with
+nobody looking at it.
+
+The warrants rule still blocks a follow-up on anything either source shows as paid, so the
+dangerous case is narrow — a genuinely unpaid authorization, chased with wording nobody has
+read. That is not a disaster. It is still not how a first run should go.
+
+Proposed: the routine raises to the owner for its first week regardless of the template, and
+the template takes over once he has seen a few go out correctly.
+
+## Steps
+
+1. Read the live billing rows once and record their shape here — whether an authorization
+   number is present, and under which field. Not done.
+2. If the numbers are absent, add the CRM function and grant to fetch them. Not done.
+3. Raise one item per unpaid authorization, idempotent on authorization and day, handed to
+   the Zion specialist agent under category Payment follow-up. Not done.
+4. Hold the first week on the owner's desk, then let the standing template carry it. Not done.
+5. Record every send through `record_followup` so the CRM shows the chase. Not done.
+
+No client data and no colleague is named in this file. A desk is named by the rule that finds
+it, never by the person sitting at it.
