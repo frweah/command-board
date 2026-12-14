@@ -1,4 +1,8 @@
 import { member } from '../../../../lib/member';
+import { crmWaitingOnUsor, usorChaseContext } from '../../../../lib/crm';
+
+// How long an invoice sits before the board chases it. State payments are slow; a chase at a fortnight is noise.
+const CHASE_AFTER_DAYS = 30;
 
 export const dynamic = 'force-dynamic';
 
@@ -27,6 +31,38 @@ export async function POST(req: Request) {
     if (!triager) { await note('Not raised: no triage agent is active.'); continue; }
     if (r.feed === 'zion_next_steps' && !process.env.ZION_CRM_DB_PASSWORD) { await m.sb.rpc('feed_synced', { p_name: 'Zion CRM', p_ok: false }); await note('Not raised: the Zion CRM connection is not set up.'); continue; }
     const period = body.id ? 'now-' + Date.now() : String(Math.floor(Date.now() / (r.every_hours * 3600000)));
+
+    // One routine, many items: a chase is per unpaid invoice, not per run. Raised at tier 3, so every one
+    // reaches the owner whatever templates are live. The CRM decides what is unpaid; this only decides how
+    // long is long enough to ask.
+    if (r.feed === 'usor_waiting') {
+      if (!process.env.ZION_CRM_DB_PASSWORD) { await m.sb.rpc('feed_synced', { p_name: 'Zion CRM', p_ok: false }); await note('Not raised: the Zion CRM connection is not set up.'); continue; }
+      const got = await crmWaitingOnUsor();
+      await m.sb.rpc('feed_synced', { p_name: 'Zion CRM', p_ok: Boolean(got.rows) });
+      if (!got.rows) { await note('Not raised: the Zion CRM could not be read (' + (got.why || 'no answer') + ').'); continue; }
+      const ready = got.rows.filter((w) => w.days >= CHASE_AFTER_DAYS);
+      let made = 0, failed = '';
+      for (const w of ready.slice(0, 10)) {
+        const { data: id, error } = await m.sb.rpc('agent_ingest', {
+          p_actor: 'Chief-of-Staff agent', p_escalate: false,
+          p_item: { entity: r.entity, category: 'Payment follow-up', priority: w.days >= 60 ? 'High' : 'Normal', tier: 3, external: true,
+            title: ('Unpaid ' + w.days + ' days: authorization ' + w.authorization).slice(0, 200),
+            summary: usorChaseContext(w),
+            source_note: 'Raised by the routine "' + r.title + '" from the Zion CRM Waiting on USOR list.',
+            payload_ref: 'usor:' + w.authorization, idempotency_key: 'usor:' + w.authorization + ':' + period },
+        });
+        if (error) { failed = error.message; break; }
+        if (!id) continue;
+        const { error: e2 } = await m.sb.rpc('agent_step', { p_item: id, p_actor: triager, p_from: 'Ingested', p_patch: { status: 'Queued', assigned_executor: r.agent }, p_checks: null });
+        if (!e2) { made++; raised++; }
+      }
+      await note(failed ? 'Stopped after ' + made + ': ' + failed
+        : made ? made + ' unpaid invoice' + (made === 1 ? '' : 's') + ' raised for a chase.'
+        : ready.length ? 'Already raised for this period.'
+        : got.rows.length + ' unpaid, none past ' + CHASE_AFTER_DAYS + ' days.', true);
+      continue;
+    }
+
     const when = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Denver', dateStyle: 'medium' }).format(new Date());
     const { data: id, error } = await m.sb.rpc('agent_ingest', {
       p_actor: 'Chief-of-Staff agent', p_escalate: false,
