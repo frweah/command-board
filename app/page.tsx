@@ -2,15 +2,28 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
+import { Inbox, Activity, AlertCircle, CheckCircle2, LayoutGrid, Clock, PenLine, Settings as Gear, Plus, User, Folder, SlidersHorizontal } from 'lucide-react';
 
 type Item = any;
 
-const GROUPS: Record<string, { label: string; color: string }> = {
-  needs_you: { label: 'Needs you', color: '#B42318' },
-  with_agents: { label: 'With agents', color: '#175CD3' },
-  in_review: { label: 'In review', color: '#6941C6' },
-  cleared: { label: 'Cleared', color: '#067647' },
+// The stripe down the left of a card means one thing only: how urgent the item is.
+// Entity is named in its own chip, so the stripe never has to carry it as well.
+const PRI_COLOR: Record<string, string> = { Critical: '#B42318', High: '#D44400', Normal: '#00C1D4', Low: '#D8E0EB' };
+const tint = (hex: string, a: number) => {
+  const h = (hex || '#475467').replace('#', '');
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16) || 0);
+  return 'rgba(' + r + ',' + g + ',' + b + ',' + a + ')';
 };
+const initials = (e: string) => (e || '').split('@')[0].split(/[._-]/).filter(Boolean).slice(0, 2).map((x) => x[0]).join('').toUpperCase() || 'ME';
+
+const GROUPS: Record<string, { label: string; color: string; Icon: any }> = {
+  needs_you: { label: 'Needs you', color: '#B42318', Icon: Inbox },
+  with_agents: { label: 'With agents', color: '#175CD3', Icon: Activity },
+  in_review: { label: 'In review', color: '#6941C6', Icon: AlertCircle },
+  cleared: { label: 'Cleared', color: '#067647', Icon: CheckCircle2 },
+};
+const VIEWS: [string, string, any][] = [['board', 'Board', LayoutGrid], ['log', 'Activity log', Clock], ['day', 'Executive Day', PenLine]];
+const TITLES: Record<string, string> = { day: 'Executive Day', needs: 'Needs you', board: 'Board', log: 'Activity log', settings: 'Settings' };
 const STATUS_COLOR: Record<string, string> = {
   Ingested: '#667085', Queued: '#475467', 'In Progress': '#175CD3', 'Pending Review': '#6941C6',
   'Needs Revision': '#C4320A', Approved: '#067647', Completed: '#344054', Filed: '#98A2B3', 'Escalated to Founder': '#B42318',
@@ -379,65 +392,98 @@ function Board({ email }: { email: string }) {
 
   const Ent = ({ k }: { k: string }) => <span className='ent'><span className='dot' style={{ background: color[k] || '#475467' }} aria-hidden='true' />{k}</span>;
 
+  const grpCount = (g: string) => n(all, (i: Item) => grpOf[i.status] === g);
+  const openGroup = (g: string) => { setFStatus(g); setView(g === 'needs_you' ? 'needs' : 'board'); if (g !== 'needs_you') setMode('table'); };
+  const openView = (v: string) => { setView(v); setFStatus('All'); };
+  const headCount = view === 'needs' ? needs.length + asking.length : view === 'board' ? rows.length : 0;
+  const filtered = fEntity !== 'All' || fStatus !== 'All' || fPriority !== 'All';
+  const bare = { border: 0, background: 'transparent', font: 'inherit', color: 'inherit', height: 36, padding: 0 } as const;
+
   return (
-    <div className='wrap'>
-      <div className='row between'>
-        <div className='col' style={{ gap: 6 }}>
-          <div className='row' style={{ alignItems: 'center', gap: 10 }}>
-            <h1 style={{ fontSize: 28, letterSpacing: '-0.01em' }}>Command Board</h1>
-            {d.settings.agents_paused && <span className='tag' style={{ color: '#B42318', borderColor: '#B42318' }}>All agents paused</span>}
-          </div>
+    <div className='app'>
+      <aside className='side'>
+        <div className='side-top'>
+          <span className='mark' aria-hidden='true'><LayoutGrid size={17} strokeWidth={2.2} /></span>
+          <span className='side-name'>Command</span>
         </div>
-        <div className='col' style={{ flex: '1 1 380px', maxWidth: 520, gap: 6 }}>
-          <div className='row' style={{ justifyContent: 'flex-end', gap: 8, fontSize: 13 }}><span className='muted'>{email}</span><button className='btn' onClick={() => supabase.auth.signOut()}>Sign out</button></div>
-          <label className='lab' htmlFor='cap'>Capture a thought or task, any time</label>
-          <div className='row' style={{ gap: 8, flexWrap: 'nowrap' }}>
-            <input id='cap' className='fld' style={{ flex: 1, minWidth: 0 }} value={cap} placeholder='Type it here. It lands on the board at once.'
-              onChange={(e) => setCap(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') capture(); }} />
-            <button className='btn dark' onClick={capture}>Add</button>
-          </div>
-        </div>
-      </div>
-
-      {err && <p className='err' role='alert'>{err}</p>}
-      {agentNote && <p className='muted' role='status' style={{ fontSize: 14 }}>{agentNote}{agentNote.startsWith('Agents stopped') && <> <button className='btn' style={{ fontSize: 13, padding: '0 10px' }} onClick={() => { halted.current = false; lastPass.current = 0; setAgentNote(''); }}>Try again</button></>}</p>}
-
-      <div className='row'>
-        {Object.keys(GROUPS).map((g) => (
-          <button key={g} className={'kpi' + (fStatus === g ? ' on' : '')} aria-pressed={fStatus === g}
-            onClick={() => { if (fStatus === g) setFStatus('All'); else { setFStatus(g); setView(g === 'needs_you' ? 'needs' : 'board'); if (g !== 'needs_you') setMode('table'); } }}>
-            <span style={{ fontSize: 12, fontWeight: 600, color: GROUPS[g].color }}>{GROUPS[g].label}</span>
-            <b>{n(all, (i) => grpOf[i.status] === g)}</b>
+        <nav className='side-nav' aria-label='Board'>
+          {Object.keys(GROUPS).map((g) => {
+            const G = GROUPS[g];
+            const c = grpCount(g);
+            const on = fStatus === g && (view === 'needs' || view === 'board');
+            return (
+              <button key={g} className={'slink' + (on ? ' on' : '')} aria-current={on ? 'page' : undefined} onClick={() => openGroup(g)}>
+                <G.Icon size={17} strokeWidth={2} aria-hidden='true' />
+                <span className='t'>{G.label}</span>
+                <span className={'scount' + (g === 'needs_you' && c > 0 ? ' hot' : '')}>{c}</span>
+              </button>
+            );
+          })}
+          <div className='side-sec'>Views</div>
+          {VIEWS.map(([id, label, Icon]) => {
+            const on = view === id && fStatus === 'All';
+            return (
+              <button key={id} className={'slink' + (on ? ' on' : '')} aria-current={on ? 'page' : undefined} onClick={() => openView(id)}>
+                <Icon size={17} strokeWidth={2} aria-hidden='true' /><span className='t'>{label}</span>
+              </button>
+            );
+          })}
+        </nav>
+        <div className='side-foot'>
+          <button className={'slink' + (view === 'settings' ? ' on' : '')} aria-current={view === 'settings' ? 'page' : undefined} onClick={() => setView('settings')}>
+            <Gear size={17} strokeWidth={2} aria-hidden='true' /><span className='t'>Settings</span>
           </button>
-        ))}
-      </div>
+          <div className='who'>
+            <span className='avatar' aria-hidden='true'>{initials(String(email))}</span>
+            <span style={{ minWidth: 0, flex: 1 }}><b title={String(email)}>{String(email).split('@')[0]}</b><small>{isOwner ? 'Owner' : 'Staff'}</small></span>
+            <button className='btn' style={{ minHeight: 30, padding: '0 9px', fontSize: 12, background: 'transparent', color: '#C7D4E8', borderColor: 'rgba(255,255,255,.2)' }} onClick={() => supabase.auth.signOut()}>Sign out</button>
+          </div>
+        </div>
+      </aside>
 
-      <div className='row between bar'>
-        <div className='row' style={{ gap: 8 }}>
-          {[['day', 'Executive Day'], ['needs', 'Needs you'], ['board', 'Board'], ['log', 'Activity log'], ['settings', 'Settings']].map(([id, label]) => (
-            <button key={id} className={'btn line' + (view === id ? ' on' : '')} onClick={() => setView(id)}>{label}</button>
-          ))}
+      <div className='content'>
+        <div className='topbar'>
+          <Plus size={18} strokeWidth={2} aria-hidden='true' style={{ color: 'var(--mute)', flex: 'none' }} />
+          <input id='cap' className='fld' aria-label='Capture a thought or task, any time' placeholder='Capture a thought or task, any time…'
+            style={{ flex: 1, minWidth: 0, border: 0, height: 38, boxShadow: 'none' }} value={cap}
+            onChange={(e) => setCap(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') capture(); }} />
+          <button className='btn go' style={{ minHeight: 38 }} onClick={capture}>Add</button>
+          {d.settings.agents_paused && <span className='tag' style={{ color: 'var(--danger)', borderColor: 'var(--danger)' }}>All agents paused</span>}
         </div>
-        <div className='row' style={{ gap: 10, alignItems: 'flex-end' }}>
-          <div className='col'><label className='lab' htmlFor='fe'>Entity</label>
-            <select id='fe' className='fld' value={fEntity} onChange={(e) => setFEntity(e.target.value)}>
-              <option value='All'>All entities</option>
-              {d.entities.map((e: any) => <option key={e.key} value={e.key}>{e.label}</option>)}
-            </select></div>
-          <div className='col'><label className='lab' htmlFor='fs'>Status</label>
-            <select id='fs' className='fld' value={fStatus} onChange={(e) => setFStatus(e.target.value)}>
-              <option value='All'>All statuses</option>
-              {Object.keys(GROUPS).map((g) => <option key={g} value={g}>{GROUPS[g].label} (group)</option>)}
-              {d.statuses.map((s: any) => <option key={s.key} value={s.key}>{s.key}</option>)}
-            </select></div>
-          <div className='col'><label className='lab' htmlFor='fp'>Priority</label>
-            <select id='fp' className='fld' value={fPriority} onChange={(e) => setFPriority(e.target.value)}>
-              <option value='All'>All priorities</option>
-              {PRIORITIES.map((p) => <option key={p}>{p}</option>)}
-            </select></div>
-          <button className='btn' onClick={() => { setFEntity('All'); setFStatus('All'); setFPriority('All'); }}>Clear</button>
-        </div>
-      </div>
+
+        <div className='cmain'>
+          {err && <p className='err' role='alert'>{err}</p>}
+          {agentNote && <p className='muted' role='status' style={{ fontSize: 14 }}>{agentNote}{agentNote.startsWith('Agents stopped') && <> <button className='btn' style={{ fontSize: 13, padding: '0 10px', minHeight: 30 }} onClick={() => { halted.current = false; lastPass.current = 0; setAgentNote(''); }}>Try again</button></>}</p>}
+
+          <div className='pagehead'>
+            <h1>{TITLES[view]}{headCount > 0 && <span className='hcount'>{headCount}</span>}</h1>
+            <div className='row' style={{ gap: 8, alignItems: 'center' }}>
+              <span className='msel' style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <Folder size={15} strokeWidth={2} aria-hidden='true' style={{ color: 'var(--mute)' }} />
+                <select aria-label='Entity' value={fEntity} style={bare} onChange={(e) => setFEntity(e.target.value)}>
+                  <option value='All'>All entities</option>
+                  {d.entities.map((e: any) => <option key={e.key} value={e.key}>{e.label}</option>)}
+                </select>
+              </span>
+              <span className='msel' style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <SlidersHorizontal size={15} strokeWidth={2} aria-hidden='true' style={{ color: 'var(--mute)' }} />
+                <select aria-label='Priority' value={fPriority} style={bare} onChange={(e) => setFPriority(e.target.value)}>
+                  <option value='All'>All priorities</option>
+                  {PRIORITIES.map((pr) => <option key={pr}>{pr}</option>)}
+                </select>
+              </span>
+              {view === 'board' && (
+                <span className='msel' style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <select aria-label='Status' value={fStatus} style={bare} onChange={(e) => setFStatus(e.target.value)}>
+                    <option value='All'>All statuses</option>
+                    {Object.keys(GROUPS).map((g) => <option key={g} value={g}>{GROUPS[g].label} (group)</option>)}
+                    {d.statuses.map((st: any) => <option key={st.key} value={st.key}>{st.key}</option>)}
+                  </select>
+                </span>
+              )}
+              {filtered && <button className='btn' style={{ minHeight: 38 }} onClick={() => { setFEntity('All'); setFStatus('All'); setFPriority('All'); }}>Clear</button>}
+            </div>
+          </div>
 
       <div className='main'>
         <div className='left'>
@@ -505,68 +551,84 @@ function Board({ email }: { email: string }) {
                 const q = openQ[i.item_id];
                 const typed = ans[q.id] ?? '';
                 return (
-                  <div key={i.item_id} className='box card' style={{ borderLeft: '4px solid #B54708' }}>
-                    <div className='meta'><Ent k={i.entity} /><span>{i.category}</span><span>Asked {age(q.asked_at)}</span></div>
-                    <div style={{ fontSize: 16, fontWeight: 600 }}>{i.title}</div>
-                    <div style={{ background: '#FFFAEB', border: '1px solid #FEDF89', borderRadius: 8, padding: '10px 12px' }}>
-                      <div className='muted' style={{ fontSize: 13 }}><b style={{ color: 'var(--ink)' }}>{q.asked_by}</b> cannot finish without this:</div>
-                      <div style={{ fontSize: 15, fontWeight: 600, lineHeight: 1.45, marginTop: 4 }}>{q.question}</div>
+                  <div key={i.item_id} className='wcard' style={{ ['--pri' as any]: 'var(--orange)' }}>
+                    <div className='chips'>
+                      <span className='chip' style={{ background: tint(color[i.entity], .14), border: '1px solid ' + tint(color[i.entity], .35), color: 'var(--ink)' }}>{i.entity}</span>
+                      <span className='chip ask'>Needs input</span>
+                      <span className='stamp'>Asked {age(q.asked_at)}</span>
                     </div>
+                    <div className='wtitle'>{i.title}</div>
+                    <div className='wsum'><b style={{ color: 'var(--ink)' }}>{q.asked_by}</b> cannot finish without this: {q.question}</div>
                     {Array.isArray(q.options) && q.options.length > 0 && (
-                      <div className='row' style={{ gap: 8, flexWrap: 'wrap' }}>
+                      <div className='row' style={{ gap: 8 }}>
                         {q.options.map((o: string, k: number) => (
                           <button key={k} className='btn go' style={{ fontSize: 14 }} onClick={() => answer(q.id, o)}>{o}</button>
                         ))}
                       </div>
                     )}
-                    <textarea rows={2} placeholder='Or answer in your own words' value={typed}
-                      onChange={(e) => setAns((p) => ({ ...p, [q.id]: e.target.value }))}
+                    <textarea className='fld' rows={2} placeholder='Or answer in your own words' value={typed}
+                      onChange={(e) => setAns((pv) => ({ ...pv, [q.id]: e.target.value }))}
                       onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) answer(q.id, typed); }} />
                     <div className='row' style={{ gap: 8 }}>
-                      <button className='btn go' disabled={!typed.trim()} onClick={() => answer(q.id, typed)}>Answer and send it back</button>
-                      <button className='btn' onClick={() => setSel(i.item_id)}>Open the item</button>
-                      <button className='btn' style={{ marginLeft: 'auto' }} onClick={() => removeOne(i)}>Remove</button>
+                      <button className='btn go' disabled={!typed.trim()} onClick={() => answer(q.id, typed)}>Answer &amp; send back</button>
+                      <button className='btn' onClick={() => setSel(i.item_id)}>Open item</button>
+                      <button className='btn' onClick={() => removeOne(i)}>Remove</button>
                     </div>
                   </div>
                 );
               })}
-              {(() => {
+
+              {needs.map((i: Item) => {
+                const fails = d.fails[i.item_id];
+                return (
+                  <div key={i.item_id} className='wcard' style={{ ['--pri' as any]: PRI_COLOR[i.priority] || 'var(--line)' }}>
+                    <div className='chips'>
+                      <span className='chip' style={{ background: tint(color[i.entity], .14), border: '1px solid ' + tint(color[i.entity], .35), color: 'var(--ink)' }}>{i.entity}</span>
+                      <span className={'chip pri' + (i.priority === 'Critical' ? ' crit' : i.priority === 'High' ? ' hot' : '')}>{i.priority}</span>
+                      <span className='stamp'>{age(i.updated_at)}</span>
+                    </div>
+                    <div className='wtitle'>{i.title}</div>
+                    {i.summary && <div className='wsum'>{i.summary.length > 240 ? i.summary.slice(0, 240).trimEnd() + '…' : i.summary}</div>}
+                    <div className='flow'>
+                      <User size={13} strokeWidth={2} aria-hidden='true' /><b>{i.source_agent}</b>
+                      <span aria-hidden='true'>›</span><b>{i.assigned_executor}</b>
+                      <span aria-hidden='true'>›</span><CheckCircle2 size={13} strokeWidth={2} aria-hidden='true' /><b>{i.reviewer_agent}</b>
+                    </div>
+                    <div className='row' style={{ gap: 8, marginTop: 2 }}>
+                      {fails
+                        ? <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--danger)', alignSelf: 'center' }}>{fails} rule {fails === 1 ? 'check needs' : 'checks need'} you. Open it to decide.</span>
+                        : <>
+                          <label className='row' style={{ gap: 6, alignItems: 'center', fontSize: 13, color: 'var(--mute)' }}><input type='checkbox' checked={picked.includes(i.item_id)} onChange={(e) => setPicked(e.target.checked ? [...picked, i.item_id] : picked.filter((x) => x !== i.item_id))} />Select</label>
+                          <button className='btn go' onClick={() => update(i.item_id, { status: i.external ? 'Approved' : 'Completed' })}>{i.external ? 'Approve the wording' : 'Mark done'}</button>
+                        </>}
+                      <button className='btn' onClick={() => setSel(i.item_id)}>Open, edit or send back</button>
+                      <button className='btn' onClick={() => removeOne(i)}>Remove</button>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* Remove all covers the questions too, so this number is the number in the heading. */}
+              {(needs.length > 0 || asking.length > 0) && (() => {
+                const everything = [...needs, ...asking];
                 const clean = needs.filter((i: Item) => !d.fails[i.item_id]);
                 const chosen = clean.filter((i: Item) => picked.includes(i.item_id));
-                if (clean.length < 2) return null;
                 return (
-                  <div className='row' style={{ gap: 10, alignItems: 'center' }}>
-                    <button className='btn' onClick={() => setPicked(chosen.length === clean.length ? [] : clean.map((i: Item) => i.item_id))}>{chosen.length === clean.length ? 'Clear selection' : 'Select all with no open checks'}</button>
-                    <button className='btn go' disabled={!chosen.length} onClick={async () => {
-                      setErr('');
-                      for (const i of chosen) { const { error } = await supabase.from('work_items').update({ status: i.external ? 'Approved' : 'Completed' }).eq('item_id', i.item_id).eq('status', 'Escalated to Founder'); if (error) { setErr(error.message); break; } }
-                      setPicked([]); await load();
-                    }}>Approve wording / mark done ({chosen.length})</button>
-                    <button className='btn' disabled={!chosen.length} onClick={() => removeMany(chosen)}>Remove selected ({chosen.length})</button>
-                    <button className='btn' style={{ marginLeft: 'auto' }}
-                      onClick={() => { if (confirm('Take all ' + needs.length + ' items off the list? Nothing is sent and nothing is deleted - they move to Completed and stay searchable under Status.')) removeMany(needs); }}>
-                      Remove all {needs.length}</button>
+                  <div className='actionbar'>
+                    {clean.length >= 2 && <>
+                      <button className='btn' onClick={() => setPicked(chosen.length === clean.length ? [] : clean.map((i: Item) => i.item_id))}>{chosen.length === clean.length ? 'Clear selection' : 'Select all with no open checks'}</button>
+                      <button className='btn go' disabled={!chosen.length} onClick={async () => {
+                        setErr('');
+                        for (const i of chosen) { const { error } = await supabase.from('work_items').update({ status: i.external ? 'Approved' : 'Completed' }).eq('item_id', i.item_id).eq('status', 'Escalated to Founder'); if (error) { setErr(error.message); break; } }
+                        setPicked([]); await load();
+                      }}>Approve wording / mark done ({chosen.length})</button>
+                      <button className='btn' disabled={!chosen.length} onClick={() => removeMany(chosen)}>Remove selected ({chosen.length})</button>
+                    </>}
+                    <button className='btn' style={{ marginLeft: 'auto', color: 'var(--danger)', borderColor: 'var(--danger)' }}
+                      onClick={() => { if (confirm('All ' + everything.length + ' items come off the list. Nothing is sent and nothing is deleted - they move to Completed and stay searchable under Status.')) removeMany(everything); }}>
+                      Remove all {everything.length}</button>
                   </div>);
               })()}
-              {needs.map((i: Item) => (
-                <div key={i.item_id} className='box card'>
-                  <div className='meta'><Ent k={i.entity} /><span>{i.category}</span><span>Priority: {i.priority}</span><span>Waiting {age(i.updated_at)}</span></div>
-                  <div style={{ fontSize: 16, fontWeight: 600 }}>{i.title}</div>
-                  {i.summary && <div style={{ fontSize: 14, color: '#344054', lineHeight: 1.45 }}>
-                    {i.summary.length > 240 ? i.summary.slice(0, 240).trimEnd() + '…' : i.summary}</div>}
-                  <div className='muted'>Source: <b style={{ color: 'var(--ink)' }}>{i.source_agent}</b> → Executor: <b style={{ color: 'var(--ink)' }}>{i.assigned_executor}</b> → Reviewer: <b style={{ color: 'var(--ink)' }}>{i.reviewer_agent}</b></div>
-                  <div className='row' style={{ gap: 8 }}>
-                    {d.fails[i.item_id]
-                      ? <span style={{ fontSize: 14, fontWeight: 600, color: '#B42318', alignSelf: 'center' }}>{d.fails[i.item_id]} rule {d.fails[i.item_id] === 1 ? 'check needs' : 'checks need'} you. Open it to decide.</span>
-                      : <>
-                        <label className='row' style={{ gap: 6, alignItems: 'center', fontSize: 14 }}><input type='checkbox' checked={picked.includes(i.item_id)} onChange={(e) => setPicked(e.target.checked ? [...picked, i.item_id] : picked.filter((x) => x !== i.item_id))} />Select</label>
-                        <button className='btn go' onClick={() => update(i.item_id, { status: i.external ? 'Approved' : 'Completed' })}>{i.external ? 'Approve the wording' : 'Mark done'}</button>
-                      </>}
-                    <button className='btn' onClick={() => setSel(i.item_id)}>Open, edit or send back</button>
-                    <button className='btn' style={{ marginLeft: 'auto' }} onClick={() => removeOne(i)}>Remove</button>
-                  </div>
-                </div>
-              ))}
             </>
           )}
 
@@ -907,6 +969,8 @@ function Board({ email }: { email: string }) {
         </div>
 
         {selected && <Details key={selected.item_id} item={selected} d={d} color={color} update={update} close={() => setSel('')} authed={authed} reload={load} />}
+      </div>
+        </div>
       </div>
     </div>
   );
