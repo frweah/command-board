@@ -448,7 +448,7 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
               result = 'Sent back for revision, round ' + round + '.';
             }
           } else {
-            const plan = { review: { verdict: 'pass', findings } };
+            const plan = { review: { verdict: 'pass', findings, needs_owner: j.needs_owner ?? null, needs_owner_why: j.needs_owner_why || null } };
             const hasStanding = Boolean(standingFor((standing || []) as Standing[], it));
             // The board may close an item itself only inside all of these. They are properties of the item,
             // not a list of categories, because a list of categories is the thing that goes stale. The

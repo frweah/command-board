@@ -186,7 +186,7 @@ Rules
 Output schema
 {
   "verdict": "pass | needs_revision | blocked",
-  "needs_owner": true,
+  "needs_owner": true | false,
   "needs_owner_why": "string",
   "findings": [
     {"check": "grounding | rules | licensed | sensitive | completeness | tone",
