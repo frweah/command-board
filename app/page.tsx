@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { SENDERS, addresses } from '@/lib/senders';
-import { Inbox, Activity, AlertCircle, CheckCircle2, LayoutGrid, Clock, PenLine, Settings as Gear, Plus, User, SlidersHorizontal } from 'lucide-react';
+import { Inbox, Activity, AlertCircle, CheckCircle2, LayoutGrid, Clock, PenLine, Settings as Gear, Plus, User, SlidersHorizontal, ListChecks } from 'lucide-react';
 
 type Item = any;
 
@@ -37,7 +37,7 @@ const BUSINESS: { key: string; label: string; entities: string[] }[] = [
 // business added to the board appears somewhere visible instead of quietly joining one it has nothing to do with.
 const BIZ_OF = new Map<string, string>(BUSINESS.flatMap((b) => b.entities.map((e) => [e, b.key] as [string, string])));
 const VIEWS: [string, string, any][] = [['board', 'Board', LayoutGrid], ['log', 'Activity log', Clock], ['day', 'Executive Day', PenLine]];
-const TITLES: Record<string, string> = { day: 'Executive Day', needs: 'Needs you', board: 'Board', log: 'Activity log', settings: 'Settings' };
+const TITLES: Record<string, string> = { day: 'Executive Day', needs: 'Needs you', board: 'Board', log: 'Activity log', settings: 'Settings', mine: 'My list' };
 const STATUS_COLOR: Record<string, string> = {
   Ingested: '#667085', Queued: '#475467', 'In Progress': '#175CD3', 'Pending Review': '#6941C6',
   'Needs Revision': '#C4320A', Approved: '#067647', Completed: '#344054', Filed: '#98A2B3', 'Escalated to Founder': '#B42318',
@@ -318,6 +318,9 @@ function Board({ email }: { email: string }) {
     const inBiz = (e: string) => fBiz === 'All' || (BIZ_OF.get(e) || 'rest') === fBiz;
     const byEP = d.items.filter((i: Item) => (fEntity === 'All' || i.entity === fEntity) && (fPriority === 'All' || i.priority === fPriority) && inBiz(i.entity));
     const rows = byEP.filter((i: Item) => inSet(i.status));
+    // Things he typed himself that are not finished, wherever they have got to. Not a status and not a
+    // business: a different question - what did I ask for, and where is it now.
+    const mine = byEP.filter((i: Item) => i.source_agent === 'You' && grpOf[i.status] !== 'cleared');
     const needs = byEP.filter((i: Item) => i.status === 'Escalated to Founder');
     // Items parked on a question of their own, each with the question still open.
     const openQ: Record<string, any> = {};
@@ -325,7 +328,7 @@ function Board({ email }: { email: string }) {
     const asking = byEP.filter((i: Item) => i.status === 'Waiting on You' && openQ[i.item_id]);
     const itemById: Record<string, Item> = {};
     d.items.forEach((i: Item) => { itemById[i.item_id] = i; });
-    return { grpOf, color, n, inSet, rows, needs, asking, openQ, itemById };
+    return { grpOf, color, n, inSet, rows, needs, asking, openQ, itemById, mine };
   }, [d, fEntity, fStatus, fPriority, fBiz]);
 
   if (err && !d) return <div className='wrap'><p className='err'>{err}</p><button className='btn' onClick={() => supabase.auth.signOut()}>Sign out</button></div>;
@@ -362,7 +365,7 @@ function Board({ email }: { email: string }) {
       </div>
     );
   }
-  const { grpOf, color, n, rows, needs, asking, openQ, itemById } = derived;
+  const { grpOf, color, n, rows, needs, asking, openQ, itemById, mine } = derived;
   const isOwner = d.people.some((p: any) => p.email.toLowerCase() === String(email).toLowerCase() && p.role === 'owner');
   const all: Item[] = d.items;
   const selected: Item | undefined = sel ? itemById[sel] : undefined;
@@ -465,7 +468,7 @@ function Board({ email }: { email: string }) {
   const grpCount = (g: string) => n(all, (i: Item) => grpOf[i.status] === g);
   const openGroup = (g: string) => { setFStatus(g); setView(g === 'needs_you' ? 'needs' : 'board'); if (g !== 'needs_you') setMode('table'); };
   const openView = (v: string) => { setView(v); setFStatus('All'); };
-  const headCount = view === 'needs' ? needs.length + asking.length : view === 'board' ? rows.length : 0;
+  const headCount = view === 'needs' ? needs.length + asking.length : view === 'board' ? rows.length : view === 'mine' ? mine.length : 0;
   const filtered = fEntity !== 'All' || fStatus !== 'All' || fPriority !== 'All' || fBiz !== 'All';
   const bare = { border: 0, background: 'transparent', font: 'inherit', color: 'inherit', height: 36, padding: 0 } as const;
 
@@ -509,6 +512,12 @@ function Board({ email }: { email: string }) {
               </div>
             );
           })}
+          <button className={'slink' + (view === 'mine' ? ' on' : '')} aria-current={view === 'mine' ? 'page' : undefined}
+            onClick={() => { setView('mine'); setFStatus('All'); setFBiz('All'); }}>
+            <ListChecks size={17} strokeWidth={2} aria-hidden='true' />
+            <span className='t'>My list</span>
+            <span className='scount'>{n(all, (i: Item) => i.source_agent === 'You' && grpOf[i.status] !== 'cleared')}</span>
+          </button>
           <div className='side-sec'>Views</div>
           {VIEWS.map(([id, label, Icon]) => {
             const on = view === id && fStatus === 'All';
@@ -718,6 +727,28 @@ function Board({ email }: { email: string }) {
                       Remove all {everything.length}</button>
                   </div>);
               })()}
+            </>
+          )}
+
+          {view === 'mine' && (
+            <>
+              {mine.length === 0
+                ? <div className='empty'>Nothing of yours is open — anything you type in the capture bar appears here until it is done.</div>
+                : mine.map((i: Item) => (
+                  <div key={i.item_id} className='wcard' style={{ ['--pri' as any]: PRI_COLOR[i.priority] || 'var(--line)' }}>
+                    <div className='chips'>
+                      <span className='chip' style={{ background: tint(color[i.entity], .14), border: '1px solid ' + tint(color[i.entity], .35), color: 'var(--ink)' }}>{i.entity}</span>
+                      <span className='chip pri'>{i.status}</span>
+                      <span className='stamp'>asked {age(i.created_at)} ago</span>
+                    </div>
+                    <div className='wtitle'>{i.title}</div>
+                    {i.summary && <div className='wsum'>{i.summary.length > 200 ? i.summary.slice(0, 200).trimEnd() + '…' : i.summary}</div>}
+                    <div className='row' style={{ gap: 8, marginTop: 2 }}>
+                      <button className='btn' onClick={() => setSel(i.item_id)}>Open</button>
+                      <button className='btn' onClick={() => removeOne(i)}>Remove</button>
+                    </div>
+                  </div>
+                ))}
             </>
           )}
 
