@@ -142,3 +142,12 @@ table.t { width:100%; min-width:760px; border-collapse:separate; border-spacing:
 .skel.on-dark::after { background:linear-gradient(90deg, transparent, rgba(255,255,255,.14), transparent); }
 @keyframes sweep { from { transform:translateX(-100%); } to { transform:translateX(100%); } }
 @media (prefers-reduced-motion: reduce) { .skel::after { animation:none; } .toast { animation:none; } }
+
+/* Businesses under the open group. Indented and quieter than a group: they are a way into one, not a peer. */
+.subs { display:flex; flex-direction:column; gap:1px; margin:2px 0 6px; padding-left:10px; border-left:1px solid rgba(255,255,255,.1); margin-left:19px; }
+.sublink { display:flex; align-items:center; gap:8px; width:100%; text-align:left; background:none; border:0; color:#9FB2CE; font-size:13px; font-weight:500; padding:6px 10px; border-radius:6px; font-family:inherit; min-height:32px; }
+.sublink:hover { background:rgba(255,255,255,.06); color:#fff; }
+.sublink.on { background:rgba(0,193,212,.16); color:#fff; font-weight:600; }
+.sublink .t { flex:1; min-width:0; }
+.sublink .scount { background:transparent; color:#7F93B4; font-weight:600; min-width:0; padding:0; }
+.sublink.on .scount { color:#fff; }

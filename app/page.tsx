@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { SENDERS, addresses } from '@/lib/senders';
-import { Inbox, Activity, AlertCircle, CheckCircle2, LayoutGrid, Clock, PenLine, Settings as Gear, Plus, User, Folder, SlidersHorizontal } from 'lucide-react';
+import { Inbox, Activity, AlertCircle, CheckCircle2, LayoutGrid, Clock, PenLine, Settings as Gear, Plus, User, SlidersHorizontal } from 'lucide-react';
 
 type Item = any;
 
@@ -23,6 +23,19 @@ const GROUPS: Record<string, { label: string; color: string; Icon: any }> = {
   in_review: { label: 'In review', color: '#6941C6', Icon: AlertCircle },
   cleared: { label: 'Cleared', color: '#067647', Icon: CheckCircle2 },
 };
+// What the sidebar segments by. One dimension - whose business is this - so an item lands in exactly one
+// place. An email and a task about the same business sit together, which is the point: email is where a
+// thing arrived, not what it is about. Axiom covers the agency: insurance, mortgage and tax.
+const BUSINESS: { key: string; label: string; entities: string[] }[] = [
+  { key: 'axiom', label: 'Axiom', entities: ['Insurance', 'Mortgage', 'Tax'] },
+  { key: 'vocrehab', label: 'Voc Rehab', entities: ['Zion Voc Rehab'] },
+  { key: 'care', label: 'Personal Care', entities: ['Personal Care'] },
+  { key: 'wsa', label: 'Wasatch Sports', entities: ['Wasatch Sports Academy'] },
+  { key: 'personal', label: 'Personal', entities: ['Executive', 'Books'] },
+];
+// Entity to business. An entity nobody mapped falls to 'rest' and the sidebar grows a row for it, so a new
+// business added to the board appears somewhere visible instead of quietly joining one it has nothing to do with.
+const BIZ_OF = new Map<string, string>(BUSINESS.flatMap((b) => b.entities.map((e) => [e, b.key] as [string, string])));
 const VIEWS: [string, string, any][] = [['board', 'Board', LayoutGrid], ['log', 'Activity log', Clock], ['day', 'Executive Day', PenLine]];
 const TITLES: Record<string, string> = { day: 'Executive Day', needs: 'Needs you', board: 'Board', log: 'Activity log', settings: 'Settings' };
 const STATUS_COLOR: Record<string, string> = {
@@ -107,6 +120,7 @@ function Board({ email }: { email: string }) {
   const [view, setView] = useState('needs');
   const [mode, setMode] = useState('pipeline');
   const [fEntity, setFEntity] = useState('All');
+  const [fBiz, setFBiz] = useState('All');
   const [fStatus, setFStatus] = useState('All');
   const [fPriority, setFPriority] = useState('All');
   const [sel, setSel] = useState<string>('');
@@ -301,7 +315,8 @@ function Board({ email }: { email: string }) {
     d.entities.forEach((e: any) => { color[e.key] = e.color; });
     const n = (list: Item[], f: (i: Item) => boolean) => list.filter(f).length;
     const inSet = (st: string) => fStatus === 'All' || (GROUPS[fStatus] ? grpOf[st] === fStatus : st === fStatus);
-    const byEP = d.items.filter((i: Item) => (fEntity === 'All' || i.entity === fEntity) && (fPriority === 'All' || i.priority === fPriority));
+    const inBiz = (e: string) => fBiz === 'All' || (BIZ_OF.get(e) || 'rest') === fBiz;
+    const byEP = d.items.filter((i: Item) => (fEntity === 'All' || i.entity === fEntity) && (fPriority === 'All' || i.priority === fPriority) && inBiz(i.entity));
     const rows = byEP.filter((i: Item) => inSet(i.status));
     const needs = byEP.filter((i: Item) => i.status === 'Escalated to Founder');
     // Items parked on a question of their own, each with the question still open.
@@ -311,7 +326,7 @@ function Board({ email }: { email: string }) {
     const itemById: Record<string, Item> = {};
     d.items.forEach((i: Item) => { itemById[i.item_id] = i; });
     return { grpOf, color, n, inSet, rows, needs, asking, openQ, itemById };
-  }, [d, fEntity, fStatus, fPriority]);
+  }, [d, fEntity, fStatus, fPriority, fBiz]);
 
   if (err && !d) return <div className='wrap'><p className='err'>{err}</p><button className='btn' onClick={() => supabase.auth.signOut()}>Sign out</button></div>;
   if (!d) return (
@@ -451,7 +466,7 @@ function Board({ email }: { email: string }) {
   const openGroup = (g: string) => { setFStatus(g); setView(g === 'needs_you' ? 'needs' : 'board'); if (g !== 'needs_you') setMode('table'); };
   const openView = (v: string) => { setView(v); setFStatus('All'); };
   const headCount = view === 'needs' ? needs.length + asking.length : view === 'board' ? rows.length : 0;
-  const filtered = fEntity !== 'All' || fStatus !== 'All' || fPriority !== 'All';
+  const filtered = fEntity !== 'All' || fStatus !== 'All' || fPriority !== 'All' || fBiz !== 'All';
   const bare = { border: 0, background: 'transparent', font: 'inherit', color: 'inherit', height: 36, padding: 0 } as const;
 
   return (
@@ -466,12 +481,32 @@ function Board({ email }: { email: string }) {
             const G = GROUPS[g];
             const c = grpCount(g);
             const on = fStatus === g && (view === 'needs' || view === 'board');
+            // The businesses sit under whichever group is open, counted within that group only, and a
+            // business with nothing in it is not drawn: an empty row is a row you learn to skip.
+            const mine = all.filter((i: Item) => grpOf[i.status] === g);
+            const rows = [...BUSINESS.map((b) => ({ key: b.key, label: b.label })), { key: 'rest', label: 'Other' }]
+              .map((b) => ({ ...b, n: mine.filter((i: Item) => (BIZ_OF.get(i.entity) || 'rest') === b.key).length }))
+              .filter((b) => b.n > 0);
             return (
-              <button key={g} className={'slink' + (on ? ' on' : '')} aria-current={on ? 'page' : undefined} onClick={() => openGroup(g)}>
-                <G.Icon size={17} strokeWidth={2} aria-hidden='true' />
-                <span className='t'>{G.label}</span>
-                <span className={'scount' + (g === 'needs_you' && c > 0 ? ' hot' : '')}>{c}</span>
-              </button>
+              <div key={g}>
+                <button className={'slink' + (on ? ' on' : '')} aria-current={on ? 'page' : undefined} onClick={() => openGroup(g)}>
+                  <G.Icon size={17} strokeWidth={2} aria-hidden='true' />
+                  <span className='t'>{G.label}</span>
+                  <span className={'scount' + (g === 'needs_you' && c > 0 ? ' hot' : '')}>{c}</span>
+                </button>
+                {on && rows.length > 1 && (
+                  <div className='subs'>
+                    <button className={'sublink' + (fBiz === 'All' ? ' on' : '')} onClick={() => setFBiz('All')}>
+                      <span className='t'>Everything</span><span className='scount'>{c}</span>
+                    </button>
+                    {rows.map((b) => (
+                      <button key={b.key} className={'sublink' + (fBiz === b.key ? ' on' : '')} onClick={() => setFBiz(b.key)}>
+                        <span className='t'>{b.label}</span><span className='scount'>{b.n}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
             );
           })}
           <div className='side-sec'>Views</div>
@@ -511,15 +546,8 @@ function Board({ email }: { email: string }) {
           {agentNote && <p className='muted' role='status' style={{ fontSize: 14 }}>{agentNote}{agentNote.startsWith('Agents stopped') && <> <button className='btn' style={{ fontSize: 13, padding: '0 10px', minHeight: 30 }} onClick={() => { halted.current = false; lastPass.current = 0; setAgentNote(''); }}>Try again</button></>}</p>}
 
           <div className='pagehead'>
-            <h1>{TITLES[view]}{headCount > 0 && <span className='hcount'>{headCount}</span>}</h1>
+            <h1>{TITLES[view]}{fBiz !== 'All' && <span style={{ color: 'var(--mute)', fontWeight: 600 }}>· {(BUSINESS.find((b) => b.key === fBiz) || { label: 'Other' }).label}</span>}{headCount > 0 && <span className='hcount'>{headCount}</span>}</h1>
             <div className='row' style={{ gap: 8, alignItems: 'center' }}>
-              <span className='msel' style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                <Folder size={15} strokeWidth={2} aria-hidden='true' style={{ color: 'var(--mute)' }} />
-                <select aria-label='Entity' value={fEntity} style={bare} onChange={(e) => setFEntity(e.target.value)}>
-                  <option value='All'>All entities</option>
-                  {d.entities.map((e: any) => <option key={e.key} value={e.key}>{e.label}</option>)}
-                </select>
-              </span>
               <span className='msel' style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <SlidersHorizontal size={15} strokeWidth={2} aria-hidden='true' style={{ color: 'var(--mute)' }} />
                 <select aria-label='Priority' value={fPriority} style={bare} onChange={(e) => setFPriority(e.target.value)}>
@@ -536,7 +564,7 @@ function Board({ email }: { email: string }) {
                   </select>
                 </span>
               )}
-              {filtered && <button className='btn' style={{ minHeight: 38 }} onClick={() => { setFEntity('All'); setFStatus('All'); setFPriority('All'); }}>Clear</button>}
+              {filtered && <button className='btn' style={{ minHeight: 38 }} onClick={() => { setFEntity('All'); setFStatus('All'); setFPriority('All'); setFBiz('All'); }}>Clear</button>}
             </div>
           </div>
 
