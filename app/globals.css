@@ -151,3 +151,52 @@ table.t { width:100%; min-width:760px; border-collapse:separate; border-spacing:
 .sublink .t { flex:1; min-width:0; }
 .sublink .scount { background:transparent; color:#7F93B4; font-weight:600; min-width:0; padding:0; }
 .sublink.on .scount { color:#fff; }
+
+/* ---- One size down, and dense enough that a long list is still a list you can read. ---- */
+body { font-size:13px; }
+h1 { font-size:22px; }
+.pagehead h1 { font-size:21px; }
+.btn { min-height:38px; font-size:13px; padding:0 13px; }
+.fld { height:38px; font-size:13px; }
+.lab { font-size:11px; }
+.kpi b { font-size:24px; }
+.muted { font-size:12px; }
+.t td { padding:9px 12px; font-size:13px; }
+.t th { padding:8px 12px; }
+
+/* A work card at a size where thirty of them are still a list. The summary gets one line: enough to
+   recognise the item, not enough to read it instead of opening it. */
+.wcard { padding:11px 14px 11px 16px; gap:5px; border-radius:10px; }
+.wcard::before { width:3px; }
+.wtitle { font-size:15px; line-height:1.3; }
+.wsum { font-size:12.5px; line-height:1.4; display:-webkit-box; -webkit-line-clamp:1; -webkit-box-orient:vertical; overflow:hidden; }
+.chip { font-size:10.5px; padding:2px 7px; }
+.stamp { font-size:11px; }
+.flow { font-size:11px; gap:5px; }
+.wcard .btn { min-height:30px; font-size:12px; padding:0 10px; }
+.wcard .row { gap:6px; }
+.cmain { gap:10px; }
+.slink { font-size:13px; min-height:36px; padding:7px 10px; }
+.sublink { font-size:12px; min-height:28px; }
+.side-name { font-size:14px; }
+
+/* One row per item. A hundred of them is a list you can scan; a hundred cards is a scroll you give up on.
+   The title carries the summary as its tooltip and opens the item, so nothing is lost, only folded away. */
+.wrow { position:relative; display:flex; align-items:center; gap:8px; min-height:40px; padding:6px 12px 6px 14px;
+  background:#fff; border:1px solid var(--line); border-radius:8px; box-shadow:var(--shadow); overflow:hidden; }
+.wrow::before { content:''; position:absolute; left:0; top:0; bottom:0; width:3px; background:var(--pri, var(--line)); }
+.wrow > input[type=checkbox] { flex:none; margin:0; }
+.wrow .chip { flex:none; }
+.rtitle { flex:1 1 auto; min-width:0; text-align:left; background:none; border:0; padding:0; font-family:inherit;
+  font-size:13.5px; font-weight:600; color:var(--ink); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.rtitle:hover { text-decoration:underline; }
+.rflag { flex:none; font-size:11px; font-weight:700; color:var(--danger); white-space:nowrap; }
+.wrow .stamp { flex:none; margin-left:0; }
+.racts { flex:none; display:flex; gap:5px; }
+.racts .btn { min-height:26px; font-size:11.5px; padding:0 8px; }
+.cmain { gap:6px; }
+@media (max-width: 760px) {
+  .wrow { flex-wrap:wrap; gap:6px; }
+  .rtitle { flex:1 0 100%; order:-1; white-space:normal; }
+  .racts { margin-left:auto; }
+}

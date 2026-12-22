@@ -334,7 +334,13 @@ function Board({ email }: { email: string }) {
         last: touched.length ? touched[touched.length - 1] : null };
     }).sort((x: any, y: any) => (y.worked + y.raised) - (x.worked + x.raised) || x.name.localeCompare(y.name));
     const mine = byEP.filter((i: Item) => i.source_agent === 'You' && grpOf[i.status] !== 'cleared');
-    const needs = byEP.filter((i: Item) => i.status === 'Escalated to Founder');
+    const PRI_RANK: Record<string, number> = { Critical: 0, High: 1, Normal: 2, Low: 3 };
+    // Mail that only tells you something is the least of it: it sorts last whatever its priority, unless a
+    // rule check is open on it, which means somebody has to decide.
+    const isNotice = (i: Item) => /^Email from/i.test(String(i.title || '')) && !d.fails[i.item_id];
+    const rank = (i: Item) => [isNotice(i) ? 1 : 0, PRI_RANK[i.priority] ?? 2, i.created_at] as const;
+    const needs = byEP.filter((i: Item) => i.status === 'Escalated to Founder')
+      .sort((a: Item, b: Item) => { const x = rank(a), y = rank(b); return (x[0] - y[0]) || (x[1] - y[1]) || String(x[2]).localeCompare(String(y[2])); });
     // Items parked on a question of their own, each with the question still open.
     const openQ: Record<string, any> = {};
     (d.questions || []).filter((q: any) => !q.answer).forEach((q: any) => { openQ[q.item_id] = q; });
@@ -692,29 +698,19 @@ function Board({ email }: { email: string }) {
               {needs.map((i: Item) => {
                 const fails = d.fails[i.item_id];
                 return (
-                  <div key={i.item_id} className='wcard' style={{ ['--pri' as any]: PRI_COLOR[i.priority] || 'var(--line)' }}>
-                    <div className='chips'>
-                      <span className='chip' style={{ background: tint(color[i.entity], .14), border: '1px solid ' + tint(color[i.entity], .35), color: 'var(--ink)' }}>{i.entity}</span>
-                      <span className={'chip pri' + (i.priority === 'Critical' ? ' crit' : i.priority === 'High' ? ' hot' : '')}>{i.priority}</span>
-                      <span className='stamp'>{age(i.updated_at)}</span>
-                    </div>
-                    <div className='wtitle'>{i.title}</div>
-                    {i.summary && <div className='wsum'>{i.summary.length > 240 ? i.summary.slice(0, 240).trimEnd() + '…' : i.summary}</div>}
-                    <div className='flow'>
-                      <User size={13} strokeWidth={2} aria-hidden='true' /><b>{i.source_agent}</b>
-                      <span aria-hidden='true'>›</span><b>{i.assigned_executor}</b>
-                      <span aria-hidden='true'>›</span><CheckCircle2 size={13} strokeWidth={2} aria-hidden='true' /><b>{i.reviewer_agent}</b>
-                    </div>
-                    <div className='row' style={{ gap: 8, marginTop: 2 }}>
-                      {fails
-                        ? <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--danger)', alignSelf: 'center' }}>{fails} rule {fails === 1 ? 'check needs' : 'checks need'} you. Open it to decide.</span>
-                        : <>
-                          <label className='row' style={{ gap: 6, alignItems: 'center', fontSize: 13, color: 'var(--mute)' }}><input type='checkbox' checked={picked.includes(i.item_id)} onChange={(e) => setPicked(e.target.checked ? [...picked, i.item_id] : picked.filter((x) => x !== i.item_id))} />Select</label>
-                          <button className='btn go' onClick={() => update(i.item_id, { status: i.external ? 'Approved' : 'Completed' }, i.external ? 'Wording approved' : 'Marked done')}>{i.external ? 'Approve the wording' : 'Mark done'}</button>
-                        </>}
-                      <button className='btn' onClick={() => setSel(i.item_id)}>Open, edit or send back</button>
+                  <div key={i.item_id} className='wrow' style={{ ['--pri' as any]: PRI_COLOR[i.priority] || 'var(--line)' }}>
+                    {!fails && <input type='checkbox' aria-label={'Select ' + i.title} checked={picked.includes(i.item_id)}
+                      onChange={(e) => setPicked(e.target.checked ? [...picked, i.item_id] : picked.filter((x) => x !== i.item_id))} />}
+                    <span className='chip' style={{ background: tint(color[i.entity], .14), border: '1px solid ' + tint(color[i.entity], .35), color: 'var(--ink)' }}>{i.entity}</span>
+                    <span className={'chip pri' + (i.priority === 'Critical' ? ' crit' : i.priority === 'High' ? ' hot' : '')}>{i.priority}</span>
+                    <button className='rtitle' title={i.summary || i.title} onClick={() => setSel(i.item_id)}>{i.title}</button>
+                    {fails ? <span className='rflag'>{fails} check{fails === 1 ? '' : 's'}</span> : null}
+                    <span className='stamp'>{age(i.updated_at)}</span>
+                    <span className='racts'>
+                      {!fails && <button className='btn go' onClick={() => update(i.item_id, { status: i.external ? 'Approved' : 'Completed' }, i.external ? 'Wording approved' : 'Marked done')}>{i.external ? 'Approve' : 'Done'}</button>}
+                      <button className='btn' onClick={() => setSel(i.item_id)}>Open</button>
                       <button className='btn' onClick={() => removeOne(i)}>Remove</button>
-                    </div>
+                    </span>
                   </div>
                 );
               })}
