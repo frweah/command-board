@@ -13,6 +13,7 @@ import { scoreTrials } from './trials';
 import { childrenOf, raiseStep, DONE, type Plan } from './projects';
 import { standingFor, type Standing } from './standing';
 import { parseRef, readMessage, groupOf } from './mail';
+import { crmAuthorizations, authContext } from './crm';
 import { askGrok, askMuse, XAI_RATE, XAI_LIGHT_RATE, XAI_LIGHT_MODEL, MUSE_RATE } from './providers';
 
 type Step = { item_id: string; title: string; step: string; result: string };
@@ -145,7 +146,20 @@ export async function runAgents(sb: SupabaseClient, budget = 4) {
   const noContext = 'No linked record is connected yet. Work only from item.';
   // An item that came from an email carries a pointer to it. The message is read live for the agent and never stored.
   const tokens: Record<string, string | null> = {};
+  // Whatever branch an item came through, any authorization number it names is answered before the agent
+  // sees it. Cross-cutting rather than a fifth branch: the question "is this already logged" is asked of
+  // mail, of routines and of items somebody typed, and it has the same answer in all three.
   const sourceOf = async (it: any): Promise<{ context: string; text: string }> => {
+    const base = await rawSource(it);
+    if (it.entity !== 'Zion Voc Rehab') return base;
+    const nums = [...new Set(((it.title + ' ' + (it.summary || '') + ' ' + base.text + ' ' + base.context).match(/\bV\d{6,7}\b/gi) || []).map((x: string) => x.toUpperCase()))];
+    if (!nums.length) return base;
+    const rows = await crmAuthorizations(nums);
+    if (!rows || !rows.length) return base;
+    return { context: base.context + '\n\n' + authContext(rows), text: base.text };
+  };
+
+  const rawSource = async (it: any): Promise<{ context: string; text: string }> => {
     // A routine with a feed: its rows are read live, here, for this step only.
     const rid = /^routine:([0-9a-f-]{36})$/.exec(String(it.payload_ref || ''))?.[1];
     if (rid) {
